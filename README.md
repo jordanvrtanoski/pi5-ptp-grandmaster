@@ -2,7 +2,7 @@
 
 Turns a Raspberry Pi 5 and a low-cost GPS module with a pulse output into a PTP grandmaster and NTP server for a telecom lab. A kernel module times the GPS pulse in hardware and steers the clock of the Ethernet port directly. A web page monitors the clock, configures it and LinuxPTP, and plays faults on purpose.
 
-**Measured on the development unit, against the GPS pulse:** 16 ns standard deviation and 53 ns worst error over 15 minutes with two CPU heat-ups. This is not the error against UTC: a fixed delay of up to about 0.5 µs inside the Pi and the GPS module's own error (tens of ns) come on top. The separate whitepaper explains the design and all tests.
+**Measured on the development unit, against the GPS pulse:** 16 ns standard deviation and 53 ns worst error over 15 minutes with two CPU heat-ups. This is not the error against UTC: the GPS module's own error (tens of ns), the antenna cable, the network port's internal delay and a fixed delay inside the Pi come on top. That last one is estimated at up to 0.11 µs for PTP and is up to 0.6 µs for NTP. The separate whitepaper explains the design and all tests.
 
 ## What you need
 - Raspberry Pi 5 or Compute Module 5 with **Ubuntu 26.04** for Raspberry Pi, internet access, wired port `eth0`

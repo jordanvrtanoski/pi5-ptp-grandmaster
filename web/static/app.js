@@ -56,7 +56,7 @@ function monitor(){
   h("div",{cls:"row between gap"},seg,tbl),tb,card("PTP clock offset from the GPS pulse (ns)",c1),
   h("div",{cls:"grid"},card("Frequency correction (ppm)",h("p",{cls:"muted small"},"How much the Pi's crystal is corrected. It follows temperature."),c2),card("CPU temperature (°C)",h("p",{cls:"muted small"},"Fast changes disturb the crystal, mostly when GPS is lost."),c3)),
   h("div",{cls:"grid"},card("PTP server",ptp),card("GPS receiver",gps)),card("PTP devices on the network",peers,h("p",{},h("a",{href:"#clients"},"Show all clients and their state"))),card("Services",svc),
-  h("p",{cls:"muted small"},"Offsets are measured against the GPS pulse, not true UTC. A fixed delay inside the Pi of up to about 0.5 µs cannot be seen here."));
+  h("p",{cls:"muted small"},"Offsets are measured against the GPS pulse, not true UTC. A fixed error remains that cannot be seen here: an estimated 0.11 µs at most from inside the Pi, plus GPS module, antenna cable and network port."));
  const dl=(e,r)=>e.replaceChildren(...r.filter(Boolean).flatMap(([a,b])=>[h("dt",{},a),h("dd",{},b)]));
  tick=()=>{const[k,t,d]=condition();st.replaceChildren(icon(k),h("span",{},t));sub.textContent=d;off.textContent=S.module.pulse_age>3?"–":ns(S.module.offset);
   const q=stats(),rn={"10m":"10 minutes","1h":"hour","24h":"24 hours"}[range];lab.textContent="Standard deviation, last "+rn;lab2.textContent="Worst, last "+rn;sd.textContent=q?ns(q.sd):"–";worst.textContent=q?ns(q.worst):"–";

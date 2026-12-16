@@ -3,7 +3,7 @@
 Cable length times delay per metre (about 5.05 ns/m for solid PE such as RG-174, 4.1 for foam such as RG-6, see the data sheet). Enter it on the page *Antenna and GPS*. One metre of error is about 5 ns.
 
 ## Fixed offset
-A constant error of up to about 0.5 µs can remain, because the delay over PCIe is only known as a round trip. Only a comparison with a trusted reference shows it:
+A constant error can remain, because the delay over PCIe is only known as a round trip. For the system clock and NTP it is at most about 0.6 µs. For PTP most of it cancels, because the pulse and the network clock are read over the same link: about 0.11 µs remains if requests to both blocks take equally long (`tools/experiments/rp1-rtt` shows equal round trips). The delay between the network clock and the cable is not included. Only a comparison with a trusted reference shows the sum:
 1. Let a PTP device with a PPS output follow this grandmaster over a short direct cable.
 2. Compare its pulse with the pulse of the reference on an oscilloscope, both over equal cables.
 3. Take the mean of at least 100 pulses. If this clock is 200 ns late, enter `200` as *Calibration offset*, if it is early use a minus sign.

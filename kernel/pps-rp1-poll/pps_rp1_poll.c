@@ -19,8 +19,11 @@
  *
  * A reading that does not fit the prediction is dropped, never guessed.
  *
- * The remaining systematic error is the PCIe request/response asymmetry,
- * which cannot exceed half a read round trip (~0.5 us). See calib_ns.
+ * The remaining systematic error is the PCIe request/response asymmetry. For
+ * the PPS source (system clock) it cannot exceed half a ping round trip
+ * (~0.6 us). For the PHC it largely cancels, as pings and PHC reads take the
+ * same path: at most half the difference of their round trips (~0.11 us)
+ * remains if requests to both blocks are equally fast. See calib_ns.
  */
 #include <linux/module.h>
 #include <linux/kthread.h>
