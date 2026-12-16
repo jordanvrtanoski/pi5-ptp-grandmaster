@@ -4,6 +4,8 @@ Run `sudo ptp-gm-check` first.
 | What you see | Cause and remedy |
 |---|---|
 | No data from the GPS module | TxD and RxD swapped, or a login console on the port. TxD of the module goes to pin 10. |
+| Pulses arrive but no data, wiring correct | The receiver's serial output is switched off. `systemctl restart gpsd` switches it on, see `host/gps_wake.py`. |
+| chrony shows PPSP and NMEA about 1000 ms off | Seen once: after a restart with weak reception the receiver was one second off for 2.5 minutes while reporting valid time. With internet servers chrony rejects it. Without them, compare the date with another clock before you rely on it, and improve the antenna view. |
 | Data but no position fix | Antenna view. Below about 30 dBHz the fix is slow or unstable. |
 | Fix but no pulses | PPS wire not on pin 12, or the pulse overlay is not loaded. |
 | `pulses` grows but class stays 248 | Offset above 1 µs or chrony has not numbered the seconds yet. Wait a minute, then look at `chronyc sources`. |
