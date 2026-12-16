@@ -1,0 +1,11 @@
+[Unit]
+Description=Host agent for the PTP grandmaster web page
+After=gpsd.service ptp4l-gm.service systemd-modules-load.service systemd-tmpfiles-setup.service
+[Service]
+ExecStart=/usr/bin/python3 -I /opt/ptp-gm-web/host/agent.py
+ExecStopPost=-/bin/sh -c 'echo 0 > /sys/module/pps_rp1_poll/parameters/coast_test; echo 1 > /sys/module/pps_rp1_poll/parameters/sim_reset; rm -f /run/ptp-gm/override.json'
+Restart=always
+RestartSec=3
+CPUAffinity=0-2
+[Install]
+WantedBy=multi-user.target

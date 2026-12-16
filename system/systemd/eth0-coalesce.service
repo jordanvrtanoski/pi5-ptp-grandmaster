@@ -1,0 +1,14 @@
+[Unit]
+Description=Minimise eth0 interrupt coalescing for PTP
+After=network-pre.target sys-subsystem-net-devices-eth0.device
+BindsTo=sys-subsystem-net-devices-eth0.device
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/ethtool -C eth0 tx-usecs 4 rx-usecs 4
+# two-step PTP over plain Ethernet loses its transmit timestamps in the macb driver with this offload on
+ExecStart=/usr/sbin/ethtool -K eth0 tx-checksum-ip-generic off
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+[Unit]
+Description=Copy GPS-disciplined system clock (UTC) into eth0 PHC (TAI = UTC + 37 s)
+After=ptp4l-gm.service
+Requires=ptp4l-gm.service
+
+[Service]
+ExecStart=/usr/sbin/phc2sys -s CLOCK_REALTIME -c eth0 -O 37 -R 8 -N 10 -m
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

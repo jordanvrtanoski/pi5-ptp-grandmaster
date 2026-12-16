@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+"""Checks an installed grandmaster from the hardware up and says what to do about each problem."""
+import glob,json,os,re,subprocess,sys,time
+P="/sys/module/pps_rp1_poll/parameters/"; bad=0
+def run(*a):
+    try: return subprocess.run(a,capture_output=True,text=True,timeout=20).stdout
+    except (OSError,subprocess.TimeoutExpired): return ""
+def rd(p):
+    try: return open(p).read().strip()
+    except OSError: return None
+def t(ok,what,fix=""):
+    global bad
+    print(("ok       " if ok else "PROBLEM  ")+what+("" if ok or not fix else "\n         -> "+fix)); bad+=not ok; return ok
+if os.geteuid(): sys.exit("Run this with sudo.")
+t(any((rd(p) or "").startswith("pps@") for p in glob.glob("/sys/class/pps/pps*/name")),"GPIO pulse input","The overlay pps-rp1 is not active. Check dtoverlay in /boot/firmware/config.txt and reboot.")
+t(not re.search(r"console=(serial0|ttyAMA0)",rd("/proc/cmdline") or ""),"serial port free for the GPS module","A login console uses it. Remove console=serial0 from cmdline.txt and reboot.")
+mod=t(rd(P+"mode") is not None,"kernel module loaded","See: dkms status; modprobe pps_rp1_poll; dmesg | tail")
+for u in ("gpsd","chrony","ubx-timing","ptp-gm-guard","ptp-gm-agent","eth0-coalesce","avahi-daemon"): t(run("systemctl","is-active",u).strip()=="active","service "+u,"journalctl -u %s -n 30"%u)
+g={}
+for l in run("timeout","12","gpspipe","-w","-n","20").splitlines():
+    try: d=json.loads(l); g.update({d["class"]:d}) if d.get("class") in ("TPV","SKY") and (d["class"]!="SKY" or "satellites" in d) else None
+    except (ValueError,KeyError): pass
+if t("TPV" in g,"GPS module talks","Check power and that its TxD goes to pin 10 and its RxD to pin 8."):
+    u=[s for s in g.get("SKY",{}).get("satellites",[]) if s.get("used")]; av=sum(s.get("ss",0) for s in u)/len(u) if u else 0
+    t(g["TPV"].get("mode",0)>=2,"GPS position fix, %d satellites, average signal %.0f dBHz"%(len(u),av),"Give the antenna an open view of the sky. The first fix can take 15 minutes.")
+    if u and av<35: print("note     the signal is weak, 40 dBHz or more is typical outdoors")
+if mod:
+    a=int(rd(P+"pulses")); time.sleep(5); n=int(rd(P+"pulses"))-a
+    t(n>=4,"pulses arrive (%d in 5 s)"%n,"Check the wire from the PPS output to pin 12. Most modules only pulse with a position fix.")
+    try:
+        v=[int(l.split()[7]) for l in open("/sys/kernel/debug/pps_rp1_poll/log") if l[0]!="#"][-60:]
+        if len(v)>=30: t(max(map(abs,v))<1000,"PTP clock follows the pulse, worst of the last %d: %d ns"%(len(v),max(map(abs,v))),"Wait a minute after a restart. If it stays: is phc2sys running on eth0?")
+    except OSError: pass
+c=run("chronyc","-c","tracking").split(","); t(len(c)>13 and c[1]=="PPSP","system clock follows GPS","chronyc sources. It needs a minute after a start.")
+s=None
+try: s=json.load(open("/run/ptp-gm/guard.json"))
+except (OSError,ValueError): pass
+t(bool(s) and s["state"]=="locked","announced as locked%s"%(" (class %s)"%s["announced"]["cls"] if s else ""),"It takes about 10 good seconds after the lock.")
+try: cf=json.load(open("/etc/ptp-gm/config.json"))
+except (OSError,ValueError): cf={}
+if cf.get("ptp",{}).get("enabled",True) and cf.get("interfaces",{}).get("ptp",["eth0"]): t(run("systemctl","is-active","ptp4l-gm").strip()=="active","service ptp4l-gm","journalctl -u ptp4l-gm -n 30")
+t("off" in (re.search(r"tx-checksum-ip-generic: (\w+)",run("ethtool","-k","eth0")) or ["",""])[1],"transmit timestamps safe for Ethernet PTP","systemctl restart eth0-coalesce")
+if os.path.exists("/usr/bin/docker"): t("healthy" in run("docker","ps","--filter","name=ptp-gm-web","--format","{{.Status}}"),"web page","cd /opt/ptp-gm-web && docker compose up -d --build; docker logs ptp-gm-web")
+print("\nAll good." if not bad else "\n%d problem(s). Start with the first one, later ones often follow from it."%bad); sys.exit(bool(bad))

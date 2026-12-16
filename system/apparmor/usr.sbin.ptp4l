@@ -1,0 +1,2 @@
+# allow ptp4l to answer pmc management queries (pmc binds /run/pmc.<pid>)
+@{run}/pmc.[0-9]* rw,

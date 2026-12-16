@@ -1,0 +1,19 @@
+name: ptp-gm-web
+services:
+  web:
+    build: ./web
+    image: ptp-gm-web
+    container_name: ptp-gm-web
+    restart: unless-stopped
+    ports: ["0.0.0.0:8080:8080"]
+    volumes:
+      - /run/ptp-gm-web:/run/agent
+      - /etc/ptp-gm/web:/config:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpuset: "0-2"          # CPU 3 handles the GPS pulse
+    cpus: 1.0
+    mem_limit: 128m
+    pids_limit: 64
+    logging: {driver: json-file, options: {max-size: 1m, max-file: "2"}}

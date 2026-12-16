@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PTP Grandmaster</title>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="/style.css"></head><body>
+<header><div class="bar"><strong class="brand">PTP Grandmaster</strong>
+<nav id="nav" aria-label="Sections"></nav><button id="auth" class="quiet"></button></div></header>
+<div id="alert" class="alert" role="alert" hidden></div>
+<main id="main"></main>
+<div id="tip" class="tip" hidden></div><div id="toast" class="toast" role="status" hidden></div>
+<dialog id="login"><form method="dialog"><h2>Sign in</h2><p class="muted">Anyone on this network can watch the clock. Changing it needs the password.</p>
+<label class="field"><span>Password</span><input id="pw" type="password" autocomplete="current-password" required></label><p id="loginerr" class="err" role="alert"></p>
+<div class="row end"><button type="button" id="logincancel" class="quiet">Cancel</button><button id="logingo" class="primary">Sign in</button></div></form></dialog>
+<script src="/charts.js"></script><script src="/app.js"></script></body></html>

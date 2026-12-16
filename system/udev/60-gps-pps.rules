@@ -1,0 +1,4 @@
+# Stable name for the GPS PPS input (pps-rp1 / pps-gpio on GPIO 18), independent of pps0/pps1 numbering
+KERNEL=="pps[0-9]*", ATTR{name}=="pps@*", SYMLINK+="gps-pps", MODE="0660", GROUP="dialout"
+# Interrupt-free polled PPS from the pps_rp1_poll kernel module
+KERNEL=="pps[0-9]*", ATTR{name}=="pps-rp1-poll", SYMLINK+="gps-pps-poll", TAG+="systemd", MODE="0660", GROUP="dialout"

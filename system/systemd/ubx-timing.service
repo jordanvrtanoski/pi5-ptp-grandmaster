@@ -1,0 +1,10 @@
+[Unit]
+Description=NEO-7M timing settings and per-pulse correction for pps_rp1_poll
+After=gpsd.service chrony.service
+Wants=gpsd.service
+[Service]
+ExecStart=/usr/bin/python3 -I /opt/ptp-gm-web/host/ubx_timing.py
+Restart=always
+RestartSec=3
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,5 @@
+# NEO-7M on the Pi 5 header UART (pins 8/10)
+DEVICES="/dev/ttyAMA0"
+# -n: poll the GPS at startup without waiting for a client (needed to feed chrony)
+GPSD_OPTIONS="-n -s 9600"
+USBAUTO="false"

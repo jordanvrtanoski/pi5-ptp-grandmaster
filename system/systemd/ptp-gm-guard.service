@@ -1,0 +1,9 @@
+[Unit]
+Description=Announce true GPS lock state of the PTP grandmaster
+After=ptp4l-gm.service chrony.service
+[Service]
+ExecStart=/usr/bin/python3 -I /opt/ptp-gm-web/host/guard.py
+Restart=always
+RestartSec=2
+[Install]
+WantedBy=multi-user.target

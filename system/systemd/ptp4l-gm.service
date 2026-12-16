@@ -1,0 +1,12 @@
+[Unit]
+Description=PTP grandmaster (LinuxPTP)
+After=network-online.target chrony.service eth0-coalesce.service
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/sbin/ptp4l -f /etc/linuxptp/ptp4l-gm.conf -m -q
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

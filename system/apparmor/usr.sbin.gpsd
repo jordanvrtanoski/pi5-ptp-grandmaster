@@ -1,0 +1,2 @@
+# gpsd >= 3.25 names the chrony socket chrony.clk.<dev>.sock
+/{,var/}run/chrony.clk.tty{,S,USB,AMA}[0-9]*.sock rw,
