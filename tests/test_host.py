@@ -55,4 +55,11 @@ class Reports(unittest.TestCase):
         self.assertEqual([A.client_state(e,n,"me") for n in (105,133,701)],["following","silent","offline"])
         self.assertEqual(A.client_state(e,105,"another"),"other")
         self.assertEqual(A.client_state({"last":100},105,"me"),"requesting")
+    def test_address_behind_a_boundary_clock(self):
+        def msg(cid,typ,hops): m=bytearray(60); m[0]=typ; m[20:28]=bytes.fromhex(cid); m[44]=hops; return bytes(m)
+        sw="02:00:00:00:00:24"
+        self.assertEqual(A.where(msg("020000fffe0000aa",0xd,1),sw,None),{"addr":"02:00:00:00:00:aa","mac":"02:00:00:00:00:aa","via":sw})
+        self.assertEqual(A.where(msg("0200001234567890",0xd,1),sw,"192.0.2.1"),{"addr":None,"mac":None,"via":sw})
+        self.assertEqual(A.where(msg("020000ffff000020",0xd,0),sw,None),{"addr":sw,"mac":sw,"via":None})
+        self.assertEqual(A.where(msg("020000fffe0000aa",1,9),sw,"192.0.2.1"),{"addr":"192.0.2.1","mac":sw,"via":None})
 if __name__=="__main__": unittest.main()

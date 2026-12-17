@@ -321,9 +321,9 @@ def known_load():
     d=jr(KNOWN)
     for k,v in (d.items() if isinstance(d,dict) else []):
         if re.fullmatch(r"[0-9a-f]{16}-\d+",k) and isinstance(v,dict):
-            e=fresh_entry(k,0); e.update({a:v[a] for a in ("name","addr","mac","domain","first","last") if a in v}); state["clients"][k]=e
+            e=fresh_entry(k,0); e.update({a:v[a] for a in ("name","addr","mac","via","domain","first","last") if a in v}); state["clients"][k]=e
 def known_save():
-    with lock: d={k:{a:e[a] for a in ("name","addr","mac","domain","first","last") if a in e} for k,e in state["clients"].items()}
+    with lock: d={k:{a:e[a] for a in ("name","addr","mac","via","domain","first","last") if a in e} for k,e in state["clients"].items()}
     G.write(KNOWN,json.dumps(d,indent=1))
 MODES={"SLAVE":"following","UNCALIBRATED":"acquiring","LISTENING":"listening","FAULTY":"faulty","DISABLED":"faulty","PASSIVE":"passive","INITIALIZING":"acquiring","PRE_MASTER":"master","MASTER":"master","GRAND_MASTER":"master"}
 def client_state(e,now,own):
@@ -406,6 +406,17 @@ def client_forget(k):
     if e is None: raise ValueError("this client is no longer listed")
     known_save()
 
+def id_mac(cid):
+    """The MAC a clock identity was made from, or None if it was not made from one."""
+    return ":".join(re.findall("..",cid[:6]+cid[10:])) if cid[6:10] in ("fffe","ffff") else None
+def where(m,src,ip):
+    """Address fields for the sender of a PTP message.
+
+    A boundary clock passes management replies on with its own address and counts them (startingBoundaryHops).
+    The sender address of such a reply belongs to that clock, not to the device that answered."""
+    if m[0]&15==0xd and len(m)>46 and m[44]:
+        mac=id_mac(m[20:28].hex()); return {"addr":mac,"mac":mac,"via":src}
+    return {"addr":ip or src,"mac":src,"via":None}
 def sniff(iface):
     """Who talks PTP on one interface: clients by their requests, other masters by their Announce messages."""
     import ctypes,struct
@@ -436,11 +447,13 @@ def sniff(iface):
                     t=state[kind]
                     if key not in t and len(t)>=200: continue
                     new=key not in t or (kind=="clients" and now-t[key]["last"]>600); e=t.setdefault(key,fresh_entry(key,now))
-                    e.update(addr=ip or src,mac=src,domain=dom,iface=iface,last=now)
+                    e.update(domain=dom,iface=iface,last=now); w=where(m,src,ip)
+                    # a device that also sends us requests is a direct neighbour, keep the address seen there
+                    if not w["via"] or now-e.get("req_t",0)>600: e.update(w)
                     if typ!=0xd: e["n"]+=1; e["win"][1]+=1; e["req_t"]=now
                     if now-e["win"][0]>=5: e["rate"]=round(e["win"][1]/(now-e["win"][0]),1); e["win"]=[now,0]
                     if kind=="masters" and len(m)>=64: e.update(p1=m[47],cls=m[48],acc="0x%02x"%m[49],p2=m[52],steps=struct.unpack(">H",m[61:63])[0])
-                if new: event("network",("other grandmaster seen: " if kind=="masters" else "PTP client seen: ")+(e.get("name") or ip or src))
+                if new: event("network",("other grandmaster seen: " if kind=="masters" else "PTP client seen: ")+(e.get("name") or e.get("addr") or cid))
         except (OSError,subprocess.SubprocessError,struct.error) as e: print("sniffer %s:"%iface,e,flush=True); time.sleep(10)
         finally:
             if k: k.close()
