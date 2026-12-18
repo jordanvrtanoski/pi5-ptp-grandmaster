@@ -412,11 +412,68 @@ static bool coast_test;
 module_param(coast_test, bool, 0644);
 MODULE_PARM_DESC(coast_test, "Behave as if GPS were lost, but keep logging the true PHC offset");
 
+/*
+ * Learned drift model for GPS loss. A helper in user space (ptp-gm-holdover)
+ * learns, while GPS is present, how the crystal follows the board's sensors.
+ * About once a second it writes its current prediction of the frequency
+ * correction here, in milli-ppb. Only the change of that value since the
+ * pulses stopped is applied. Without a fresh value the built-in temperature
+ * model above is used, so a stopped helper never leaves the clock without
+ * a correction.
+ */
+static bool ext_comp = true;
+module_param(ext_comp, bool, 0644);
+MODULE_PARM_DESC(ext_comp, "Use the learned drift model of ptp-gm-holdover while GPS is lost");
+static uint ext_max_age_s = 15;
+module_param(ext_max_age_s, uint, 0644);
+MODULE_PARM_DESC(ext_max_age_s, "A learned prediction older than this is not used");
+static uint ext_limit_ppb = 3000;
+module_param(ext_limit_ppb, uint, 0644);
+MODULE_PARM_DESC(ext_limit_ppb, "Largest correction the learned model may apply");
+static ulong ext_used;
+module_param(ext_used, ulong, 0444);
+static int coast_src;		/* 0 following GPS, 1 built-in model, 2 learned model */
+module_param(coast_src, int, 0444);
+static int ext_val;		/* milli-ppb */
+static unsigned long ext_jiffies;
+static bool ext_seen;
+
+static int ext_set(const char *val, const struct kernel_param *kp)
+{
+	int v, ret = kstrtoint(val, 10, &v);
+
+	if (ret)
+		return ret;
+	WRITE_ONCE(ext_val, v);
+	WRITE_ONCE(ext_jiffies, jiffies);
+	WRITE_ONCE(ext_seen, true);
+	return 0;
+}
+
+static int ext_get(char *buf, const struct kernel_param *kp)
+{
+	return sysfs_emit(buf, "%d\n", READ_ONCE(ext_val));
+}
+static const struct kernel_param_ops ext_ops = { .set = ext_set, .get = ext_get };
+module_param_cb(ext_mppb, &ext_ops, NULL, 0644);
+
+static bool ext_fresh(void)
+{
+	return READ_ONCE(ext_seen) &&
+	       time_before(jiffies, READ_ONCE(ext_jiffies) +
+				    (unsigned long)READ_ONCE(ext_max_age_s) * HZ);
+}
+
 static struct thermal_zone_device *tz;
 static bool temp_valid;
 static s64 t40, t240;			/* milli-degC * 1024 */
 static s64 f_ema, m_ema;		/* ppb * 1024, ~20 s averages while locked */
 static bool ema_valid;
+static s64 x_ema;			/* learned prediction, milli-ppb, same average */
+static bool x_valid;
+/* one GPS loss: which model is in use, what the learned one had added, built-in reference */
+static bool coasting, c_ext;
+static s64 c_hold, c_mref;		/* ppb * 1024 */
 
 /* modelled crystal frequency, ppb * 1024 (arbitrary constant offset) */
 static s64 temp_model(void)
@@ -458,8 +515,33 @@ static void steer_coast(void)
 	if (!steer_active || !READ_ONCE(steer_phc))
 		return;
 	f = ema_valid ? f_ema : f_int;
-	if (ema_valid && temp_valid && READ_ONCE(temp_comp))
-		f -= temp_model() - m_ema;
+	if (ema_valid) {
+		bool fresh = READ_ONCE(ext_comp) && x_valid && ext_fresh();
+
+		if (!coasting) {
+			coasting = true;
+			c_ext = fresh;
+			c_hold = 0;
+			c_mref = m_ema;
+		}
+		if (c_ext && !fresh) {
+			/* the helper went away: keep what it had added, go on with the built-in model */
+			c_ext = false;
+			c_mref = temp_model();
+		}
+		if (c_ext) {
+			s64 lim = (s64)READ_ONCE(ext_limit_ppb) * 1024;
+
+			c_hold = clamp(div_s64(((s64)READ_ONCE(ext_val) - x_ema) * 1024, 1000), -lim, lim);
+			ext_used++;
+			f += c_hold;
+		} else {
+			f += c_hold;
+			if (temp_valid && READ_ONCE(temp_comp))
+				f -= temp_model() - c_mref;
+		}
+		coast_src = c_ext ? 2 : 1;
+	}
 	clk = phc_clk();
 	if (clk)
 		phc_set_freq(clk, div_s64(f, 1024));
@@ -471,6 +553,8 @@ static void steer(s32 off, u64 edge)
 	struct posix_clock *clk;
 	s64 a = min(gain_permille, 1000U), b, dt;
 
+	coasting = false;
+	coast_src = 0;
 	if (!READ_ONCE(steer_phc)) {
 		steer_active = false;
 		return;
@@ -540,9 +624,18 @@ static void steer(s32 off, u64 edge)
 			f_ema = f_int;
 			m_ema = temp_model();
 			ema_valid = true;
+			x_valid = false;
 		} else {
 			f_ema += div_s64(f_int - f_ema, 20);
 			m_ema += div_s64(temp_model() - m_ema, 20);
+		}
+		if (!ext_fresh()) {
+			x_valid = false;
+		} else if (!x_valid) {
+			x_ema = READ_ONCE(ext_val);
+			x_valid = true;
+		} else {
+			x_ema += div_s64((s64)READ_ONCE(ext_val) - x_ema, 20);
 		}
 	}
 }

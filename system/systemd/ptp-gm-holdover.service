@@ -1,0 +1,11 @@
+[Unit]
+Description=Learns the crystal's drift for the time without GPS (pps_rp1_poll)
+After=systemd-modules-load.service ptp-gm-agent.service
+[Service]
+ExecStart=/usr/bin/python3 -I /opt/ptp-gm-web/host/holdover.py
+Restart=always
+RestartSec=5
+Nice=5
+CPUAffinity=0-2
+[Install]
+WantedBy=multi-user.target

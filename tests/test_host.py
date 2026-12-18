@@ -1,9 +1,10 @@
 """Runs without the hardware: python3 -m unittest discover -s tests"""
-import os,sys,tempfile,unittest
+import json,os,sys,tempfile,unittest
 sys.path.insert(0,os.path.join(os.path.dirname(os.path.abspath(__file__)),"..","host")); sys.dont_write_bytecode=True
 import gmconfig as G, scenarios as Z
 G.DIR=tempfile.mkdtemp(); G.PATH=G.DIR+"/config.json"; Z.PATH=G.DIR+"/scenarios.json"
 import agent as A
+import holdover as H, random
 class Settings(unittest.TestCase):
     def test_limits(self):
         for sec,v in (("clock",{"gain_permille":50}),("clock",{"gain_permille":True}),("clock",{"nope":1}),("antenna",{"cable_len_m":float("nan")}),("ptp",{"domain":1.5}),("ptp",{"transport":"x"}),("interfaces",{"ptp":["eth0;reboot"]}),("interfaces",{"ntp":["a","a"]}),("other",{})):
@@ -62,4 +63,50 @@ class Reports(unittest.TestCase):
         self.assertEqual(A.where(msg("0200001234567890",0xd,1),sw,"192.0.2.1"),{"addr":None,"mac":None,"via":sw})
         self.assertEqual(A.where(msg("020000ffff000020",0xd,0),sw,None),{"addr":sw,"mac":sw,"via":None})
         self.assertEqual(A.where(msg("020000fffe0000aa",1,9),sw,"192.0.2.1"),{"addr":"192.0.2.1","mac":sw,"via":None})
+class Holdover(unittest.TestCase):
+    def series(self,w,n=900,noise=0.5,guard=()):
+        r=random.Random(1); x=[0.0]*8; out=[]
+        for i in range(n):
+            x=[v+r.gauss(0,1) for v in x]; out.append((i*10.0,sum(a*b for a,b in zip(w,x))+r.gauss(0,noise),x,i not in guard))
+        return out
+    def test_solve(self):
+        x=H.solve([[4.0,1.0],[1.0,3.0]],[1.0,2.0]); self.assertAlmostEqual(x[0],1/11); self.assertAlmostEqual(x[1],7/11)
+        self.assertIsNone(H.solve([[1.0,1.0],[1.0,1.0]],[1.0,2.0]))
+    def test_learns_the_weights(self):
+        w=[-0.5,10,60,0.02,0.1,-6,-20,-0.03]; r=H.learn(self.series(w))
+        for a,b in zip(r[0],w): self.assertAlmostEqual(a,b,delta=0.2+abs(b)*0.03)
+        self.assertLess(r[2],2.0)
+    def test_needs_enough_unbroken_data(self):
+        s=self.series([1]*8,n=300); self.assertIsNone(H.learn(s))
+        s=self.series([1]*8); s=[(t*7,y,x,ok) for t,y,x,ok in s]; self.assertIsNone(H.learn(s))      # gaps everywhere
+        self.assertIsNone(H.learn(self.series([1]*8,guard=set(range(900)))))
+    def test_crystal_rate_without_the_steering(self):
+        c=H.Crystal(); raw=phc=10**12; f=0
+        for k in range(40):
+            f=50 if k%2 else -30                                   # the module changes its correction every second
+            c.add(raw+500_000_000,phc+500_000_000+round((120+f)*0.5),f)   # crystal is 120 ppb fast
+            phc+=10**9+120+f; raw+=10**9
+        self.assertAlmostEqual(c.rate(),120,delta=1.5)
+    def test_needed_correction(self):
+        n=H.Need()
+        for k in range(11): n.add(100+k,5*k,58000,True)             # 5 ns per second left over
+        self.assertAlmostEqual(n.take(),58000-5)
+        n.add(111,50,58000,True); n.add(113,50,58000,True); self.assertIsNone(n.take())   # a pulse was missed
+        for k in range(11): n.add(200+k,0,58000,k!=5)
+        self.assertIsNone(n.take())
+    def test_prediction_is_steady_when_weights_change_and_follows_the_fixed_model_in_a_load_peak(self):
+        m=H.Model(); t=0
+        def run(sec,cpu,need=58000.0):
+            nonlocal t; o=None
+            for _ in range(sec):
+                t+=1; m.second(t,cpu,50.0,3000.0)
+                if t%10==0: o=m.sample(t,-52000.0,need)
+            return o
+        a=run(600,60.0); m.w=[1.0]*8; b=run(10,60.0); self.assertAlmostEqual(a,b)          # new weights alone move nothing
+        c=run(120,70.0); self.assertGreater(m.guard_until,t); self.assertGreater(c-b,50)   # +10 C: about 5*10 + part of 21*10 ppb
+        self.assertFalse(m.samples[-1][3])
+    def test_state_survives_a_restart(self):
+        m=H.Model(); m.samples.extend(self.series([1]*8,n=50)); m.w=[1.0]*8; d=json.loads(json.dumps(m.dump()))
+        n=H.Model(); n.load(d,now=600.0); self.assertEqual(len(n.samples),50); self.assertEqual(n.w,[1.0]*8)
+        n=H.Model(); n.load(d,now=600.0+5*3600); self.assertEqual(len(n.samples),0); self.assertIsNone(n.w)
 if __name__=="__main__": unittest.main()

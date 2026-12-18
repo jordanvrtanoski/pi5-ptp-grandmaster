@@ -42,7 +42,7 @@ for f in "${BOOT[@]}"; do   # the GPS module needs the serial port that Linux us
 systemctl mask --now serial-getty@ttyAMA0.service >/dev/null 2>&1 || true
 
 say "Stopping a running older version"
-systemctl stop ptp-gm-agent ptp-gm-guard ubx-timing 2>/dev/null || true
+systemctl stop ptp-gm-agent ptp-gm-guard ubx-timing ptp-gm-holdover 2>/dev/null || true
 systemctl disable --now phc2sys-gm 2>/dev/null || true      # would fight the kernel module over the same clock
 
 say "Building the kernel module"
@@ -55,7 +55,7 @@ say "Installing programs and settings"
 mkdir -p $A /etc/ptp-gm/web /var/lib/ptp-gm/results; rm -rf $A/{host,web,tools}
 cp -r host web tools compose.yaml $A/; chmod 755 $A/host/*.py $A/tools/*.* $A/tools/experiments/*.sh $A/tools/experiments/*.py
 install -m 755 host/ptp-gm-passwd host/ptp-gm-check /usr/local/sbin/
-for u in eth0-coalesce ptp4l-gm ptp-gm-guard ubx-timing ptp-gm-agent; do put 644 system/systemd/$u.service /etc/systemd/system/$u.service; done
+for u in eth0-coalesce ptp4l-gm ptp-gm-guard ubx-timing ptp-gm-agent ptp-gm-holdover; do put 644 system/systemd/$u.service /etc/systemd/system/$u.service; done
 for u in chrony gpsd; do for f in system/systemd/$u.service.d/*.conf; do put 644 $f /etc/systemd/system/$u.service.d/$(basename $f); done; done
 put 644 system/modules-load.d/pps-rp1-poll.conf /etc/modules-load.d/pps-rp1-poll.conf
 [ -f /etc/modprobe.d/pps-rp1-poll.conf ] || put 644 system/modprobe.d/pps-rp1-poll.conf /etc/modprobe.d/pps-rp1-poll.conf
@@ -81,7 +81,7 @@ if [ ! -f /etc/ptp-gm/web/web-password ]; then /usr/local/sbin/ptp-gm-passwd --g
 
 say "Enabling the services"
 udevadm control --reload; systemctl daemon-reload
-systemctl enable -q chrony gpsd avahi-daemon eth0-coalesce ptp-gm-guard ubx-timing ptp-gm-agent
+systemctl enable -q chrony gpsd avahi-daemon eth0-coalesce ptp-gm-guard ubx-timing ptp-gm-agent ptp-gm-holdover
 if [ $WEB = 1 ]; then systemctl enable -q --now docker; (cd $A; docker compose up -d --build); fi
 
 # running now is only possible when the pulse input is already active
@@ -90,7 +90,7 @@ grep -qE 'console=(serial0|ttyAMA0)' /proc/cmdline && REBOOT=1
 if [ $REBOOT = 0 ]; then
   say "Starting"
   systemctl stop chrony gpsd; modprobe -r pps_rp1_poll 2>/dev/null || true; modprobe pps_rp1_poll; udevadm trigger -s pps; udevadm settle
-  systemctl restart eth0-coalesce avahi-daemon; systemctl start chrony gpsd ptp-gm-guard ubx-timing ptp-gm-agent
+  systemctl restart eth0-coalesce avahi-daemon; systemctl start chrony gpsd ptp-gm-guard ubx-timing ptp-gm-agent ptp-gm-holdover
 fi
 say "Installed"
 [ -z "$(ls -A "$B" 2>/dev/null)" ] || echo "Copies of replaced files: $B"

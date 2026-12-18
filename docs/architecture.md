@@ -11,7 +11,8 @@
 ```
 | Part | Where | Job |
 |---|---|---|
-| `pps_rp1_poll` | `kernel/pps-rp1-poll`, DKMS | Times the pulse with the RP1 PIO, steers the PHC, coasts on a temperature model without GPS, simulates faults |
+| `pps_rp1_poll` | `kernel/pps-rp1-poll`, DKMS | Times the pulse with the RP1 PIO, steers the PHC, coasts on a drift model without GPS, simulates faults |
+| `ptp-gm-holdover` | `host/holdover.py` | Learns how the crystal drifts and gives the module its prediction for the time without GPS |
 | `ubx-timing` | `host/ubx_timing.py` | Sets up the receiver, passes its per-pulse rounding error to the module |
 | `ptp-gm-guard` | `host/guard.py` | Announces clock class and accuracy according to the real state |
 | `ptp-gm-agent` | `host/agent.py` | Applies settings, plays scenarios, watches clients, limits NTP to the chosen interfaces |
@@ -21,12 +22,23 @@
 ## Files on the Pi
 - `/etc/ptp-gm/`: `config.json`, `scenarios.json`, `clients.json`, `web/web-password` (hash)
 - `/etc/linuxptp/ptp4l-gm.conf` and `/etc/modprobe.d/pps-rp1-poll.conf` are written by the agent. Put own module options in another file in `/etc/modprobe.d/`.
-- `/run/ptp-gm/`: `receiver.json`, `guard.json`, `override.json` (while a scenario runs)
+- `/var/lib/ptp-gm/holdover.json`: the last 3 hours the drift model learns from
+- `/run/ptp-gm/`: `holdover.json` (state and weights of the drift model), `receiver.json`, `guard.json`, `override.json` (while a scenario runs)
 - `/sys/module/pps_rp1_poll/parameters/`: live values and switches
 - `/sys/kernel/debug/pps_rp1_poll/log`: the last 4096 pulses
 
 ## Pulse log columns
 `real_ns` system time of the pulse, `gap_ns` and `coarse_minus_fine_ns` polling comparison (modes 0 and 1), `ping_spread_ns` disagreement of the pings, `ping_rtt_ns` fastest round trip, `pings_used`, `raw_ps` pulse on the free-running CPU counter, `phc_off_ns` PHC minus raw pulse, `phc_freq_ppb` correction in force, `qerr_ps` the receiver's rounding error (-2147483648: unknown). The steered quantity is `phc_off_ns + qerr_ps/1000`.
+
+## Without GPS
+The module keeps the last steering rate and adds a correction for the crystal's drift. Two models exist:
+
+- **Fixed temperature model** in the module: two fixed weights on the CPU temperature (40 s and 240 s averages). Always available.
+- **Learned model** in `ptp-gm-holdover`: while GPS is present it compares the correction the crystal needed with four measurements that also work without GPS, and fits weights to them every 30 minutes from the last 3 hours. The measurements are the rate of the PHC crystal against the CPU counter crystal, the CPU temperature, the temperature of the power chip and the fan speed. Each enters with its value and with its value minus its own 10-minute average.
+
+The helper writes its prediction to the module parameter `ext_mppb` once a second. When the pulses stop, the module applies the change of that value (`coast_src` shows 2). If the value is older than `ext_max_age_s`, or the helper has not learned enough yet (about 2 hours after a start), the fixed model is used (`coast_src` 1). If the helper stops during a loss, the module keeps what it had added and goes on with the fixed model. During a fast CPU temperature change the helper follows the fixed model, because the two crystals then heat up at different speeds.
+
+In a replay of 26 hours of recordings the learned model had a typical error of 1 µs after 10 minutes and 16 µs after 60 minutes, against 1.5 and 49 µs for the fixed model. The largest errors were not smaller. Room temperature steps and CPU load are what it cannot see in time.
 
 ## Rules
 - Never run `phc2sys` towards eth0 while `steer_phc` is on. Two controllers would fight over one clock.

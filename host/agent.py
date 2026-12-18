@@ -105,10 +105,11 @@ def slow():
 
 def apply_clock(c):
     v=c["clock"]; bad=[]
-    for k in ("gain_permille","qerr_comp","temp_comp"):
-        try: open(P+k,"w").write(str(int(v[k])))
+    for k,n in (("gain_permille",)*2,("qerr_comp",)*2,("temp_comp",)*2,("learn_comp","ext_comp")):
+        if n=="ext_comp" and not os.path.exists(P+n): continue      # module from before the learned model
+        try: open(P+n,"w").write(str(int(v[k])))
         except OSError as e: bad.append("%s: %s"%(k,e.strerror))
-    G.write("/etc/modprobe.d/pps-rp1-poll.conf","# written by ptp-gm-agent\noptions pps_rp1_poll mode=2 steer_phc=1 gain_permille=%d qerr_comp=%d temp_comp=%d\n"%(v["gain_permille"],v["qerr_comp"],v["temp_comp"]))
+    G.write("/etc/modprobe.d/pps-rp1-poll.conf","# written by ptp-gm-agent\noptions pps_rp1_poll mode=2 steer_phc=1 gain_permille=%d qerr_comp=%d temp_comp=%d ext_comp=%d\n"%(v["gain_permille"],v["qerr_comp"],v["temp_comp"],v["learn_comp"]))
     if bad: raise RuntimeError("the clock module did not accept "+"; ".join(bad))
 
 def ptp_ifaces(c=None):

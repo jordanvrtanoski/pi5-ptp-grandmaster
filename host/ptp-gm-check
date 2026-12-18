@@ -15,7 +15,7 @@ if os.geteuid(): sys.exit("Run this with sudo.")
 t(any((rd(p) or "").startswith("pps@") for p in glob.glob("/sys/class/pps/pps*/name")),"GPIO pulse input","The overlay pps-rp1 is not active. Check dtoverlay in /boot/firmware/config.txt and reboot.")
 t(not re.search(r"console=(serial0|ttyAMA0)",rd("/proc/cmdline") or ""),"serial port free for the GPS module","A login console uses it. Remove console=serial0 from cmdline.txt and reboot.")
 mod=t(rd(P+"mode") is not None,"kernel module loaded","See: dkms status; modprobe pps_rp1_poll; dmesg | tail")
-for u in ("gpsd","chrony","ubx-timing","ptp-gm-guard","ptp-gm-agent","eth0-coalesce","avahi-daemon"): t(run("systemctl","is-active",u).strip()=="active","service "+u,"journalctl -u %s -n 30"%u)
+for u in ("gpsd","chrony","ubx-timing","ptp-gm-guard","ptp-gm-agent","ptp-gm-holdover","eth0-coalesce","avahi-daemon"): t(run("systemctl","is-active",u).strip()=="active","service "+u,"journalctl -u %s -n 30"%u)
 g={}
 for l in run("timeout","12","gpspipe","-w","-n","20").splitlines():
     try: d=json.loads(l); g.update({d["class"]:d}) if d.get("class") in ("TPV","SKY") and (d["class"]!="SKY" or "satellites" in d) else None
