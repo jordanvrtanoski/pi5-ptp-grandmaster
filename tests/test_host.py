@@ -105,6 +105,13 @@ class Holdover(unittest.TestCase):
         a=run(600,60.0); m.w=[1.0]*8; b=run(10,60.0); self.assertAlmostEqual(a,b)          # new weights alone move nothing
         c=run(120,70.0); self.assertGreater(m.guard_until,t); self.assertGreater(c-b,50)   # +10 C: about 5*10 + part of 21*10 ppb
         self.assertFalse(m.samples[-1][3])
+    def test_tries_again_soon_while_data_is_short(self):
+        m=H.Model(); t=0
+        for k in range(1,200):
+            t=k*10
+            for q in range(10): m.second(t-9+q,60.0,50.0,3000.0)
+            m.sample(t,-52000.0+k,58000.0+k)
+        self.assertIsNone(m.w); self.assertLessEqual(t-m.learned_at,H.RELEARN); self.assertGreaterEqual(t+60-m.learned_at,H.RELEARN)
     def test_state_survives_a_restart(self):
         m=H.Model(); m.samples.extend(self.series([1]*8,n=50)); m.w=[1.0]*8; d=json.loads(json.dumps(m.dump()))
         n=H.Model(); n.load(d,now=600.0); self.assertEqual(len(n.samples),50); self.assertEqual(n.w,[1.0]*8)

@@ -134,7 +134,8 @@ class Model:
         self.prev = (t, x, fixed); self.x = x
         if need is not None: self.samples.append((t, need, x, not guard))
         if need is not None and t - self.learned_at >= RELEARN:
-            self.learned_at = t; r = learn(list(self.samples))
+            r = learn(list(self.samples))
+            self.learned_at = t if r else t - RELEARN + 60          # not enough data yet: try again in a minute
             if r: self.w, self.rows, self.resid = r
         return self.out
     def ready(self): return self.w is not None
