@@ -200,9 +200,9 @@ def main():
     print("learned drift model: %d samples kept, %s" % (len(model.samples), "writing to the module" if can_write else "not writing: " + ("test run" if dry else "this module version has no input for it")), flush=True)
     pmic = None; n = 0; steps = rd(P + "phc_steps"); saved = time.time(); mnoise = deque(maxlen=60); out = 0.0
     while True:
-        time.sleep((1.5 - time.time() % 1) % 1 or 1)           # half a second after each pulse
-        t = time.time()
         try:
+            time.sleep((1.5 - time.time() % 1) % 1 or 1)       # half a second after each pulse
+            t = time.time()
             if n % 5 == 0: pmic = pmic_temp() or pmic
             if pmic is None and n < 30: n += 1; continue          # no power chip sensor: go on without it after 30 s
             cpu = int(rd("/sys/class/thermal/thermal_zone0/temp", "0")) / 1000; fan = float(rd(fanp + "/fan1_input", "0")) if fanp else 0.0
