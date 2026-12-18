@@ -17,7 +17,7 @@ The weights are fitted again every 30 minutes from the last 3 hours. During a fa
 temperature change the fixed temperature model of the module is followed instead, because
 the two crystals then heat up at different speeds.
 """
-import glob, json, math, os, struct, subprocess, sys, time
+import glob, json, math, os, signal, subprocess, sys, time
 from collections import deque
 
 P = "/sys/module/pps_rp1_poll/parameters/"
@@ -189,6 +189,7 @@ def write_atomic(path, text):
 
 def main():
     dry = "--dry" in sys.argv
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     state, status = (sys.argv[sys.argv.index("--dir") + 1] + "/state.json", sys.argv[sys.argv.index("--dir") + 1] + "/status.json") if "--dir" in sys.argv else (STATE, STATUS)
     fd = os.open(rd(P + "phc_dev", "/dev/ptp0"), os.O_RDONLY); clk = (~fd << 3) | 3
     fanp = hwmon("pwmfan"); model = Model(); cry = Crystal(); need = Need()
@@ -222,6 +223,9 @@ def main():
             if can_write and model.ready():
                 with open(P + "ext_mppb", "w") as f: f.write("%d" % round(out * 1000))
         except (OSError, ValueError) as e: print("holdover:", e, flush=True); time.sleep(5)
+        except SystemExit:
+            if not dry or "--dir" in sys.argv: write_atomic(state, json.dumps(model.dump()))      # keep what was learned across a restart
+            raise
 
 
 if __name__ == "__main__": main()
