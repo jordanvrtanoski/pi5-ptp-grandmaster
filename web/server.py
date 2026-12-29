@@ -21,13 +21,36 @@ def good(pw):
 def pwstamp():
     try: return os.stat(PW).st_mtime_ns
     except OSError: return 0
+# Map images for the antenna page. This server fetches them, so the browser needs no access to the map service.
+TILES={}; tfetch=[]; TILE_AGE=7*86400; TILE_MAX=400; TILE_UA="ptp-gm-web/1.0 (GPS grandmaster status page; caches tiles)"
+def tile_ok(z,x,y): return 3<=z<=19 and 0<=x<2**z and 0<=y<2**z
+def tile(z,x,y,get=None):
+    """PNG bytes, or None when the map service cannot be reached or too many were asked for."""
+    now=time.time(); k=(z,x,y)
+    with lock:
+        e=TILES.get(k)
+        if e and now-e[0]<TILE_AGE: return e[1]
+        tfetch[:]=[t for t in tfetch if now-t<60]
+        if len(tfetch)>=90: return None
+        tfetch.append(now)
+    try: b=(get or tile_get)("https://tile.openstreetmap.org/%d/%d/%d.png"%k)
+    except (OSError,ValueError): return None
+    if not b or len(b)>200000 or b[:8]!=b"\x89PNG\r\n\x1a\n": return None
+    with lock:
+        if len(TILES)>=TILE_MAX:
+            for o in sorted(TILES,key=lambda q:TILES[q][0])[:TILE_MAX//4]: del TILES[o]
+        TILES[k]=(now,b)
+    return b
+def tile_get(url):
+    import urllib.request
+    with urllib.request.urlopen(urllib.request.Request(url,headers={"User-Agent":TILE_UA}),timeout=10) as r: return r.read(200001)
 class H(BaseHTTPRequestHandler):
     protocol_version="HTTP/1.1"; server_version="ptp-gm"; sys_version=""; timeout=30
     def log_message(self,*a): pass
     def out(self,code,b,ct="application/json",extra=()):
         self.send_response(code)
         for k,v in (("Content-Type",ct),("Content-Length",str(len(b))),("Cache-Control","no-store"),("X-Content-Type-Options","nosniff"),("Referrer-Policy","no-referrer"),("X-Frame-Options","DENY"),
-            ("Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src data: https://tile.openstreetmap.org; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"),*extra): self.send_header(k,v)
+            ("Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src data: 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"),*extra): self.send_header(k,v)
         self.end_headers(); self.wfile.write(b)
     def js(self,code,o,extra=()): self.out(code,json.dumps(o).encode(),extra=extra)
     def sid(self):
@@ -49,6 +72,12 @@ class H(BaseHTTPRequestHandler):
                 for k in ("lat","lon","alt"): d["gps"].pop(k,None)     # the position is only for signed-in users
             return self.js(200,d)
         if p in GETS: return self.out(*agent("GET",GETS[p]))
+        m=re.fullmatch(r"/api/tile/(\d{1,2})/(\d{1,7})/(\d{1,7})\.png",p)
+        if m:
+            z,x,y=map(int,m.groups())
+            if not self.sid(): return self.js(401,{"error":"Sign in first"})       # the position is only for signed-in users
+            b=tile(z,x,y) if tile_ok(z,x,y) else None
+            return self.out(200,b,"image/png") if b else self.js(404,{"error":"No map image"})
         if re.fullmatch(r"/api/client/[0-9a-f]{16}-\d{1,5}",p): return self.out(*agent("GET",p[4:]))
         self.js(404,{"error":"Not found"})
     def do_POST(self):

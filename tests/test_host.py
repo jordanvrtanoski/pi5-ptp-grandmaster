@@ -116,4 +116,19 @@ class Holdover(unittest.TestCase):
         m=H.Model(); m.samples.extend(self.series([1]*8,n=50)); m.w=[1.0]*8; d=json.loads(json.dumps(m.dump()))
         n=H.Model(); n.load(d,now=600.0); self.assertEqual(len(n.samples),50); self.assertEqual(n.w,[1.0]*8)
         n=H.Model(); n.load(d,now=600.0+5*3600); self.assertEqual(len(n.samples),0); self.assertIsNone(n.w)
+class MapTiles(unittest.TestCase):
+    def setUp(self):
+        import importlib.util
+        sp=importlib.util.spec_from_file_location("webserver",os.path.join(os.path.dirname(os.path.abspath(__file__)),"..","web","server.py")); self.W=importlib.util.module_from_spec(sp); sp.loader.exec_module(self.W)
+    def test_only_real_tiles_are_asked_for(self):
+        W=self.W; self.assertTrue(W.tile_ok(16,0,65535)); self.assertFalse(W.tile_ok(16,65536,0)); self.assertFalse(W.tile_ok(2,0,0)); self.assertFalse(W.tile_ok(20,0,0))
+    def test_kept_after_the_first_fetch_and_bad_answers_refused(self):
+        W=self.W; png=b"\x89PNG\r\n\x1a\n"+b"x"*50; calls=[]
+        def get(u): calls.append(u); return png
+        self.assertEqual(W.tile(5,1,2,get),png); self.assertEqual(W.tile(5,1,2,get),png); self.assertEqual(calls,["https://tile.openstreetmap.org/5/1/2.png"])
+        self.assertIsNone(W.tile(5,1,3,lambda u:b"<html>blocked"))
+        def down(u): raise OSError("no network")
+        self.assertIsNone(W.tile(5,1,4,down))
+    def test_fetch_rate_is_limited(self):
+        W=self.W; png=b"\x89PNG\r\n\x1a\n"; n=sum(W.tile(10,i,0,lambda u:png) is not None for i in range(120)); self.assertEqual(n,90)
 if __name__=="__main__": unittest.main()

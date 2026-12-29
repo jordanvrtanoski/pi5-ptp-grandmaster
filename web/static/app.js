@@ -166,11 +166,11 @@ function ptp(){
 const range2=([a,b])=>Array.from({length:b-a+1},(_,i)=>a+i);
 /* ---- antenna ---- */
 const TILE=256,mapXY=(lat,lon,z)=>{const n=TILE*2**z;return [(lon+180)/360*n,(1-Math.asinh(Math.tan(lat*Math.PI/180))/Math.PI)/2*n]};
-function mapView(get){                                   // tiles come from openstreetmap.org, only after the user asked for the map
+function mapView(get){                                   // the grandmaster fetches the tiles from openstreetmap.org, only after the user asked for the map
  let z=16;const tiles=h("div"),view=h("div",{cls:"map"},tiles,h("div",{cls:"pin",title:"Antenna"})),lvl=h("span",{cls:"muted small"});
  const draw=()=>{const p=get();if(!p)return;const n=2**z,W=view.clientWidth||600,Ht=view.clientHeight||320,[x,y]=mapXY(p.lat,p.lon,z),k=[];
   for(let i=Math.floor((x-W/2)/TILE);i<=Math.floor((x+W/2)/TILE);i++)for(let j=Math.floor((y-Ht/2)/TILE);j<=Math.floor((y+Ht/2)/TILE);j++){if(j<0||j>=n)continue;
-   const im=h("img",{alt:"",referrerpolicy:"origin",src:`https://tile.openstreetmap.org/${z}/${((i%n)+n)%n}/${j}.png`});im.style.left=Math.round(i*TILE-(x-W/2))+"px";im.style.top=Math.round(j*TILE-(y-Ht/2))+"px";k.push(im)}
+   const im=h("img",{alt:"",src:`/api/tile/${z}/${((i%n)+n)%n}/${j}.png`});im.style.left=Math.round(i*TILE-(x-W/2))+"px";im.style.top=Math.round(j*TILE-(y-Ht/2))+"px";k.push(im)}
   tiles.replaceChildren(...k);lvl.textContent="Zoom "+z};
  const zoom=d=>{z=Math.max(3,Math.min(19,z+d));draw()};
  const node=h("div",{},view,h("div",{cls:"row between"},h("div",{cls:"row"},h("button",{type:"button",onclick:()=>zoom(-1),"aria-label":"Zoom out"},"−"),h("button",{type:"button",onclick:()=>zoom(1),"aria-label":"Zoom in"},"+"),lvl),h("span",{cls:"muted small"},"Map © ",h("a",{href:"https://www.openstreetmap.org/copyright",target:"_blank",rel:"noopener noreferrer"},"OpenStreetMap")," contributors")));
@@ -195,7 +195,7 @@ function antenna(){
   const want=has?(mapState==="map"?"map":"ask"):"none";
   if(want!==mapState&&!(want==="ask"&&mapState==="map")){mapState=want;
    if(want==="none")mapBox.replaceChildren();
-   else mapBox.replaceChildren(h("p",{cls:"muted small"},"The map images come from openstreetmap.org, loaded by your browser. That site then sees which area you are looking at."),h("div",{cls:"row"},h("button",{type:"button",onclick:()=>{const m=mapView(()=>S.gps.lat==null?null:S.gps);mapState="map";mapBox.replaceChildren(m.node);m.draw()}},"Show map"),h("a",{href:`https://www.openstreetmap.org/?mlat=${g.lat.toFixed(6)}&mlon=${g.lon.toFixed(6)}#map=17/${g.lat.toFixed(6)}/${g.lon.toFixed(6)}`,target:"_blank",rel:"noopener noreferrer"},"Open in OpenStreetMap")))}};tick()}
+   else mapBox.replaceChildren(h("p",{cls:"muted small"},"This grandmaster fetches the map images from openstreetmap.org and keeps them for a week. That site then sees which area is shown. It needs internet access."),h("div",{cls:"row"},h("button",{type:"button",onclick:()=>{const m=mapView(()=>S.gps.lat==null?null:S.gps);mapState="map";mapBox.replaceChildren(m.node);m.draw()}},"Show map"),h("a",{href:`https://www.openstreetmap.org/?mlat=${g.lat.toFixed(6)}&mlon=${g.lon.toFixed(6)}#map=17/${g.lat.toFixed(6)}/${g.lon.toFixed(6)}`,target:"_blank",rel:"noopener noreferrer"},"Open in OpenStreetMap")))}};tick()}
 /* ---- clock ---- */
 function clockTab(){
  const f=form("clock",[{k:"qerr_comp",label:"Correct each GPS pulse",type:"check",help:"The receiver reports its own rounding error, up to 10 ns, for every pulse."},{k:"temp_comp",label:"Follow temperature when GPS is lost",type:"check",help:"Predicts how the crystal drifts while the Pi warms up or cools down."},{k:"learn_comp",label:"Use the learned drift model when GPS is lost",type:"check",help:"Learns from the last 3 hours how the crystal follows the board's sensors. Needs about 2 hours with GPS after a start; until then the fixed temperature model is used."},{k:"gain_permille",label:"Steering strength",unit:"of 1000",help:"600 tested best. Lower is smoother but follows temperature more slowly."},{k:"hold_max_s",label:"Trust the clock without GPS for",unit:"s",help:"After this, clients are told not to use it. In tests it drifted up to 0.6 µs in 30 s and 0.8 µs in 60 s while heating."}]);
