@@ -36,6 +36,7 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:6px 18px;margin:0}dt{color:va
 .alert{background:var(--bad);color:#fff;padding:10px 20px;text-align:center}@media(prefers-color-scheme:dark){.alert{color:#111}}
 .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);z-index:30;background:var(--ink);color:var(--page);padding:10px 18px;border-radius:6px;max-width:90vw}
 .sky{display:grid;grid-template-columns:minmax(220px,300px) 1fr;gap:20px;align-items:start}
+.map{position:relative;height:320px;overflow:hidden;border:1px solid var(--line);border-radius:8px;background:var(--grid);margin:10px 0}.map img{position:absolute;width:256px;height:256px;max-width:none}.map .pin{position:absolute;left:50%;top:50%;width:14px;height:14px;margin:-9px 0 0 -9px;border-radius:50%;background:var(--bad);border:2px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.55)}
 .sigbar{height:8px;border-radius:0 4px 4px 0;background:var(--s1);min-width:1px}.sigbar.off{background:var(--axis)}
 .list{list-style:none;margin:0;padding:0}.list li{display:flex;gap:16px;justify-content:space-between;align-items:flex-start;padding:12px 0;border-bottom:1px solid var(--grid)}.list li:last-child{border:0}.list p{margin:0}
 .step{border:1px solid var(--line);border-radius:8px;padding:14px;margin-bottom:12px}.prog{height:8px;background:var(--wash);border-radius:4px;overflow:hidden;margin:10px 0}.prog i{display:block;height:100%;background:var(--s1)}

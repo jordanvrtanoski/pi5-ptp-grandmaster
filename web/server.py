@@ -27,7 +27,7 @@ class H(BaseHTTPRequestHandler):
     def out(self,code,b,ct="application/json",extra=()):
         self.send_response(code)
         for k,v in (("Content-Type",ct),("Content-Length",str(len(b))),("Cache-Control","no-store"),("X-Content-Type-Options","nosniff"),("Referrer-Policy","no-referrer"),("X-Frame-Options","DENY"),
-            ("Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"),*extra): self.send_header(k,v)
+            ("Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src data: https://tile.openstreetmap.org; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"),*extra): self.send_header(k,v)
         self.end_headers(); self.wfile.write(b)
     def js(self,code,o,extra=()): self.out(code,json.dumps(o).encode(),extra=extra)
     def sid(self):
