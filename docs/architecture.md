@@ -40,6 +40,9 @@ The helper writes its prediction to the module parameter `ext_mppb` once a secon
 
 In a replay of 26 hours of recordings the learned model had a typical error of 1 µs after 10 minutes and 16 µs after 60 minutes, against 1.5 and 49 µs for the fixed model. The largest errors were not smaller. Room temperature steps and CPU load are what it cannot see in time.
 
+### What is announced without GPS
+Every 30 minutes the helper works out what a GPS loss would have cost at every moment of the last 3 hours, for losses of 10 s to 10 min, with the predictions it had made at the time. The largest error per duration, times a safety factor of 2, goes to `/run/ptp-gm/holdover.json`, once for the learned and once for the fixed model. During a loss the guard reads the figure for the model the module is using (`coast_src`) and the time since the last pulse, and announces the smallest PTP accuracy code that covers it, never a better one than when locked. Without the helper it uses a cautious line of 200 ns plus 150 ns per second. The class stays at the holdover class until `hold_max_s` has passed or, if `hold_max_ns` is set, until the expected error exceeds it.
+
 ## Rules
 - Never run `phc2sys` towards eth0 while `steer_phc` is on. Two controllers would fight over one clock.
 - CPU 3 hosts the capture thread. The container and the agent stay on CPUs 0 to 2.

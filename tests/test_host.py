@@ -123,6 +123,75 @@ class Holdover(unittest.TestCase):
         m=H.Model(); m.samples.extend(self.series([1]*8,n=50)); m.w=[1.0]*8; d=json.loads(json.dumps(m.dump()))
         n=H.Model(); n.load(d,now=600.0); self.assertEqual(len(n.samples),50); self.assertEqual(n.w,[1.0]*8)
         n=H.Model(); n.load(d,now=600.0+5*3600); self.assertEqual(len(n.samples),0); self.assertIsNone(n.w)
+class HoldoverEstimate(unittest.TestCase):
+    def samples(self,n=400,drift=0.0,miss=0.0,gap=None):
+        # need rises by `drift` ppb per sample; the prediction in column 4 misses `miss` ppb of each step, column 5 predicts nothing
+        return [((i*10.0+(1000 if gap and i>=gap else 0)),58000+drift*i,[0.0]*8,True,(drift-miss)*i,0.0) for i in range(n)]
+    def test_perfect_prediction_has_no_error_and_no_model_has_the_ramp(self):
+        s=self.samples(drift=1.0); b=H.bounds(s,4); f=H.bounds(s,5)
+        self.assertEqual(set(b),set(H.BOUND_S)); self.assertTrue(all(v==0 for v in b.values()))
+        # frozen at the mean of the last minute (3.5 samples back), need rising 1 ppb per 10 s: after h samples the sum of (k+3.5) for k<h, times 10 s
+        for sec in H.BOUND_S: h=sec//10; self.assertEqual(f[sec],round(10*(h*(h-1)/2+3.5*h)))
+    def test_partial_miss_scales(self):
+        s=self.samples(drift=1.0,miss=0.25); self.assertAlmostEqual(H.bounds(s,4)[600]/H.bounds(s,5)[600],0.25,places=3)
+    def test_gaps_and_old_entries_are_left_out(self):
+        self.assertEqual(H.bounds(self.samples(n=80),4),{})                                  # too few start points
+        s=self.samples(drift=1.0,gap=200); self.assertEqual(H.bounds(s,5)[10],round(10*3.5))    # the 1000 s hole adds nothing
+        old=[x[:4] for x in self.samples(drift=1.0)]; self.assertEqual(H.bounds(old,4),{})
+    def test_model_reports_bounds_and_keeps_its_output_across_a_restart(self):
+        m=H.Model(); m.samples.extend(self.samples(drift=1.0,miss=0.5)); m.out=12.5; m.rebound()
+        self.assertEqual(m.bound["learned"][600],round(H.SAFETY*H.bounds(list(m.samples),4)[600])); self.assertGreater(m.bound["fixed"][600],m.bound["learned"][600])
+        d=json.loads(json.dumps(m.dump())); n=H.Model(); n.load(d,now=m.samples[-1][0]+30); self.assertEqual(n.out,12.5); self.assertEqual(n.bound,m.bound)
+        n=H.Model(); n.load(d,now=m.samples[-1][0]+900); self.assertEqual(n.out,0.0)
+    def test_guard_estimate_and_accuracy_code(self):
+        import guard as Gd
+        tab={"10":150,"30":300,"60":500,"120":900,"300":2000,"600":6000}
+        self.assertEqual(Gd.hold_estimate(tab,0),100); self.assertEqual(Gd.hold_estimate(tab,5),125); self.assertEqual(Gd.hold_estimate(tab,60),500)
+        self.assertAlmostEqual(Gd.hold_estimate(tab,210),1450); self.assertAlmostEqual(Gd.hold_estimate(tab,900),6000+300*4000/300)
+        self.assertEqual(Gd.hold_estimate(None,30),200+150*30); self.assertEqual(Gd.hold_estimate({"10":5},30),4700)
+        self.assertEqual(Gd.accuracy(500,"0x23"),"0x23"); self.assertEqual(Gd.accuracy(80,"0x21"),"0x21"); self.assertEqual(Gd.accuracy(1001,"0x23"),"0x24")
+        self.assertEqual(Gd.accuracy(4700,"0x23"),"0x25"); self.assertEqual(Gd.accuracy(5e8,"0x23"),"0x2b")
+class GuardRun(unittest.TestCase):
+    """The guard's loop against a scripted clock: (seconds, pulse age) per step."""
+    def play(self,ages,table=None,lim=0,src=2):
+        import guard as Gd
+        d=tempfile.mkdtemp(); keep=(Gd.P,Gd.ST,Gd.OV,Gd.HS,Gd.run,Gd.time,Gd.G.load); sets=[]; now=[1000.0]; step=[0]
+        def put():
+            for k,v in (("pulse_age_s",ages[step[0]]),("phc_off_ns",12),("sim_offset_ns",0),("coast_src",src if ages[step[0]]>1 else 0),("steer_phc","Y")): open(d+"/"+k,"w").write(str(v))
+            if table is not None: json.dump({"t":now[0],"bound_ns":{"learned":table,"fixed":{k:v*3 for k,v in table.items()}}},open(d+"/h.json","w"))
+        class T:
+            monotonic=staticmethod(lambda: now[0]); time=staticmethod(lambda: now[0])
+            @staticmethod
+            def sleep(x):
+                now[0]+=1; step[0]+=1
+                if step[0]>=len(ages): raise StopIteration
+                put()
+        def run(a):
+            if a[0]=="chronyc": return "Leap status     : Normal"
+            if a[0]=="pidof": return "77"
+            c=a[-1]; sets.append((step[0],int(c.split("clockClass ")[1].split()[0]),c.split("clockAccuracy ")[1].split()[0])); return "RESPONSE"
+        cfg=G.defaults(); cfg["clock"]["hold_max_s"]=300; cfg["clock"]["hold_max_ns"]=lim
+        Gd.P=d+"/"; Gd.ST=d+"/guard.json"; Gd.OV=d+"/none.json"; Gd.HS=d+"/h.json"; Gd.run=run; Gd.time=T; Gd.G.load=lambda: cfg; put()
+        try: Gd.main()
+        except StopIteration: pass
+        finally: Gd.P,Gd.ST,Gd.OV,Gd.HS,Gd.run,Gd.time,Gd.G.load=keep
+        return sets,json.load(open(d+"/guard.json"))
+    TAB={"10":150,"30":300,"60":900,"120":1500,"300":4000,"600":9000}
+    def test_a_restart_while_locked_is_not_announced_as_a_loss(self):
+        sets,_=self.play([0]*30,self.TAB); self.assertEqual([c for _,c,_ in sets],[6]); self.assertGreaterEqual(sets[0][0],9)
+    def test_started_without_pulses_says_lost_at_once(self):
+        sets,_=self.play([50]*5,self.TAB); self.assertEqual(sets[0][:2],(0,248))
+    def test_accuracy_follows_the_estimate_and_returns_after_the_loss(self):
+        sets,g=self.play([0]*20+list(range(1,200))+[0]*30,self.TAB)
+        self.assertEqual([(c,a) for _,c,a in sets],[(6,"0x23"),(7,"0x23"),(7,"0x24"),(7,"0x25"),(6,"0x23")])
+        t={a:s-20 for s,c,a in sets if c==7}; self.assertTrue(68<=t["0x24"]<=73); self.assertTrue(190<=t["0x25"]<=195)      # the table passes 1 us at 70 s and 2.5 us at 192 s
+        self.assertEqual(g["state"],"locked"); self.assertIsNone(g["hold_est_ns"])
+    def test_without_the_helper_the_cautious_line_is_used(self):
+        sets,_=self.play([0]*20+list(range(1,40)),None); self.assertEqual([(c,a) for _,c,a in sets][:3],[(6,"0x23"),(7,"0x23"),(7,"0x24")])   # 200 + 150 ns/s: 1 us after 6 s
+    def test_fixed_model_uses_its_own_larger_figures(self):
+        sets,_=self.play([0]*20+list(range(1,40)),self.TAB,src=1); self.assertIn((7,"0x24"),[(c,a) for _,c,a in sets])      # 900 ns at 30 s, 2700 ns at 60 s
+    def test_error_limit_ends_holdover(self):
+        sets,_=self.play([0]*20+list(range(1,120)),self.TAB,lim=1000); self.assertEqual([c for _,c,_ in sets],[6,7,248]); self.assertTrue(60<sets[2][0]-20<=70)
 class MapTiles(unittest.TestCase):
     def setUp(self):
         import importlib.util

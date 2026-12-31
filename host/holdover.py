@@ -32,6 +32,9 @@ RIDGE = 0.003
 GUARD_C, GUARD_S = 2.0, 300   # CPU 40 s average this far from its 240 s average: fixed model for this long
 TC1, TC2 = 5.160, 20.990      # the module's fixed model, ppb per degree (tc1_mppb, tc2_mppb)
 NAMES = ("m", "cpu", "pmic", "fan", "d_m", "d_cpu", "d_pmic", "d_fan")
+BOUND_S = (10, 30, 60, 120, 300, 600)   # durations without GPS for which the largest error is worked out
+BOUND_MIN = 100               # start points needed before a figure is given
+SAFETY = 2.0                  # the largest error seen is multiplied by this before it is announced
 
 
 class Lp:
@@ -86,6 +89,27 @@ def learn(samples, ridge=RIDGE, lags=LAGS, step=STEP):
     return w, len(rows), (math.sqrt(sum(r * r for r in res) / len(res)) if res else None)
 
 
+def bounds(samples, col, step=STEP):
+    """What a GPS loss would have cost at every moment in the kept samples: the rate is frozen at the
+    mean of the last minute and the prediction in column `col` is followed. Returns {seconds: largest
+    time error in ns}. Column 4 is what this helper predicted at the time, column 5 the fixed model."""
+    c = [0.0]; gap = [0]
+    for i, s in enumerate(samples):
+        ok = len(s) > col and s[col] is not None
+        c.append(c[-1] + ((s[1] - s[col]) * step if ok else 0.0))
+        if i: gap.append(gap[-1] + (0 if ok and abs(s[0] - samples[i - 1][0] - step) < step / 2 else 1))
+        elif not ok: gap[0] = 1
+    out = {}
+    for sec in BOUND_S:
+        h = sec // step; worst = 0.0; cnt = 0
+        for i in range(6, len(samples) - h + 1):
+            if gap[i + h - 1] != gap[i - 6] or (i == 6 and gap[0]): continue
+            e = abs(c[i + h] - c[i] - h * (c[i] - c[i - 6]) / 6); cnt += 1
+            if e > worst: worst = e
+        if cnt >= BOUND_MIN: out[sec] = round(worst)
+    return out
+
+
 class Crystal:
     """Rate of the PHC crystal against the CPU counter, with the module's steering taken out."""
     def __init__(self, span=30): self.buf = deque(); self.span = span; self.cum = 0.0; self.last = None
@@ -118,7 +142,7 @@ class Model:
         self.slow = [Lp(600) for _ in range(4)]
         self.samples = deque(maxlen=WINDOW); self.w = None; self.rows = 0; self.resid = None
         self.out = 0.0; self.prev = None; self.guard_until = 0; self.learned_at = 0; self.block = []
-        self.x = None
+        self.x = None; self.bound = {}
     def second(self, t, cpu, pmic, fan):
         c40 = self.cpu40.step(cpu, 1); c240 = self.cpu240.step(cpu, 1); self.pmic.step(pmic, 1); self.fan.step(fan, 1)
         if abs(c40 - c240) > GUARD_C: self.guard_until = t + GUARD_S
@@ -132,17 +156,23 @@ class Model:
             if guard or self.w is None: self.out += fixed - self.prev[2]
             else: self.out += sum(w * (a - b) for w, a, b in zip(self.w, x, self.prev[1]))
         self.prev = (t, x, fixed); self.x = x
-        if need is not None: self.samples.append((t, need, x, not guard))
+        if need is not None: self.samples.append((t, need, x, not guard, self.out, fixed))
         if need is not None and t - self.learned_at >= RELEARN:
             r = learn(list(self.samples))
             self.learned_at = t if r else t - RELEARN + 60          # not enough data yet: try again in a minute
             if r: self.w, self.rows, self.resid = r
+            self.rebound()
         return self.out
+    def rebound(self):
+        s = list(self.samples)
+        self.bound = {"learned": {k: round(v * SAFETY) for k, v in bounds(s, 4).items()}, "fixed": {k: round(v * SAFETY) for k, v in bounds(s, 5).items()}}
     def ready(self): return self.w is not None
-    def dump(self): return {"samples": [list(s) for s in self.samples], "w": self.w, "resid": self.resid, "rows": self.rows}
+    def dump(self): return {"samples": [list(s) for s in self.samples], "w": self.w, "resid": self.resid, "rows": self.rows, "out": self.out}
     def load(self, d, now):
         for s in d.get("samples", []):
-            if now - s[0] < WINDOW * STEP and len(s[2]) == len(NAMES): self.samples.append((s[0], s[1], s[2], bool(s[3])))
+            if now - s[0] < WINDOW * STEP and len(s[2]) == len(NAMES): self.samples.append((s[0], s[1], s[2], bool(s[3])) + tuple(s[4:6]))
+        if self.samples and now - self.samples[-1][0] < 120 and isinstance(d.get("out"), (int, float)): self.out = float(d["out"])   # no jump in what the module is told
+        self.rebound()
         if d.get("w") and len(d["w"]) == len(NAMES) and self.samples and now - self.samples[-1][0] < 3600:
             self.w, self.resid, self.rows = d["w"], d.get("resid"), d.get("rows", 0)
 
@@ -198,7 +228,7 @@ def main():
     except (OSError, ValueError, KeyError, TypeError): pass
     can_write = not dry and os.path.exists(P + "ext_mppb")
     print("learned drift model: %d samples kept, %s" % (len(model.samples), "writing to the module" if can_write else "not writing: " + ("test run" if dry else "this module version has no input for it")), flush=True)
-    pmic = None; n = 0; steps = rd(P + "phc_steps"); saved = time.time(); mnoise = deque(maxlen=60); out = 0.0
+    pmic = None; n = 0; steps = rd(P + "phc_steps"); saved = time.time(); mnoise = deque(maxlen=60); out = model.out      # carried over a restart, so the module sees no jump
     while True:
         try:
             time.sleep((1.5 - time.time() % 1) % 1 or 1)       # half a second after each pulse
@@ -219,7 +249,7 @@ def main():
                     nd = need.take(); mnoise.append(m); out = model.sample(t, m, nd)
                     st = "off" if rd(P + "ext_comp") == "N" else "waiting for data" if not model.ready() else "GPS lost" if not locked else "load peak" if t < model.guard_until else "ready"
                     write_atomic(status, json.dumps({"t": t, "state": st, "writing": can_write, "samples": len(model.samples), "rows": model.rows,
-                        "weights": dict(zip(NAMES, model.w)) if model.w else None, "residual_ppb": model.resid, "learned": model.learned_at, "out_ppb": round(out, 2), "m_ppb": round(m, 2), "need_ppb": nd}))
+                        "weights": dict(zip(NAMES, model.w)) if model.w else None, "residual_ppb": model.resid, "learned": model.learned_at, "out_ppb": round(out, 2), "m_ppb": round(m, 2), "need_ppb": nd, "bound_ns": model.bound}))
                 if t - saved > RELEARN and (not dry or "--dir" in sys.argv): saved = t; write_atomic(state, json.dumps(model.dump()))
             if can_write and model.ready():
                 with open(P + "ext_mppb", "w") as f: f.write("%d" % round(out * 1000))
