@@ -365,7 +365,7 @@ def asker():
             if c["clients"]["query"] and c["ptp"]["enabled"] and own:
                 rep={}
                 for i in ptp_ifaces():
-                    a=G.pmc_args(c); a[1:4]=[{"UDPv4":"-4","UDPv6":"-6","L2":"-2"}[c["ptp"]["transport"]],"-i",i,"-f",PTPCONF,"-b","2"]
+                    a=G.pmc_args(c); a[1:4]=[{"UDPv4":"-4","UDPv6":"-6","L2":"-2"}[c["ptp"]["transport"]],"-i",i,"-f",PTPCONF,"-b","2","-z"]      # -z: GET without a body, as the standard says; a strict boundary clock refuses the other form
                     for x,r in parse_reports(run(*a,"GET PORT_DATA_SET","GET CURRENT_DATA_SET","GET PARENT_DATA_SET").stdout,own).items(): r["_i"]=i; rep.setdefault(x,r)
                 now=time.time()
                 fl=lambda x:float(x) if x and re.fullmatch(r"-?[\d.]+(e[+-]?\d+)?",x) else None
