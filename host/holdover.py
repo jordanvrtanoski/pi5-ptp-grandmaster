@@ -13,12 +13,14 @@ its own 10-minute average):
   pmic  temperature of the power chip
   fan   fan speed
 
-The weights are fitted again every 30 minutes from the last 3 hours. During a fast CPU
+The weights are updated with every sample; older samples fade with a time constant that can be
+set (45 minutes by default), and new weights are taken into use every 5 minutes. During a fast CPU
 temperature change the fixed temperature model of the module is followed instead, because
 the two crystals then heat up at different speeds.
 """
 import glob, json, math, os, signal, subprocess, sys, time
 from collections import deque
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 P = "/sys/module/pps_rp1_poll/parameters/"
 STATE = "/var/lib/ptp-gm/holdover.json"
@@ -26,13 +28,13 @@ STATUS = "/run/ptp-gm/holdover.json"
 STEP = 10                     # seconds per sample
 LAGS = (6, 30, 90)            # samples: changes over 1, 5 and 15 minutes are fitted
 WINDOW = 3 * 3600 // STEP     # samples kept
-RELEARN = 1800                # seconds
-MIN_ROWS = 1400               # fitted changes needed before the model is used (about 1.5 hours)
+RELEARN = 300                 # seconds between taking new weights into use
+MEMORY_MIN = 45               # minutes after which a sample counts for about a third; the setting learn_memory_min replaces it
 RIDGE = 0.003
 GUARD_C, GUARD_S = 2.0, 300   # CPU 40 s average this far from its 240 s average: fixed model for this long
 TC1, TC2 = 5.160, 20.990      # the module's fixed model, ppb per degree (tc1_mppb, tc2_mppb)
 NAMES = ("m", "cpu", "pmic", "fan", "d_m", "d_cpu", "d_pmic", "d_fan")
-BOUND_S = (10, 30, 60, 120, 300, 600)   # durations without GPS for which the largest error is worked out
+BOUND_S = (10, 30, 60, 120, 300, 600, 1800, 3600)   # durations without GPS for which the largest error is worked out
 BOUND_MIN = 100               # start points needed before a figure is given
 SAFETY = 2.0                  # the largest error seen is multiplied by this before it is announced
 
@@ -61,32 +63,39 @@ def solve(a, b):
     return x
 
 
-def learn(samples, ridge=RIDGE, lags=LAGS, step=STEP):
-    """samples: (time, needed correction in ppb, features, usable). Fits the change of the
-    correction to the change of the features over several time spans.
-    Returns (weights, number of rows, residual in ppb over 5 minutes) or None."""
-    k = len(NAMES); rows = []
-    for n in lags:
-        for i in range(n, len(samples)):
-            a, b = samples[i - n], samples[i]
-            if not (a[3] and b[3]) or abs(b[0] - a[0] - n * step) > step / 2: continue
-            rows.append(([b[2][j] - a[2][j] for j in range(k)], b[1] - a[1], n))
-    if len(rows) < MIN_ROWS: return None
-    sc = [math.sqrt(sum(r[0][j] ** 2 for r in rows) / len(rows) - (sum(r[0][j] for r in rows) / len(rows)) ** 2) + 1e-9 for j in range(k)]
-    A = [[0.0] * k for _ in range(k)]; B = [0.0] * k
-    for x, y, _ in rows:
-        z = [x[j] / sc[j] for j in range(k)]
+class Learner:
+    """Weighted least squares that is updated with every sample. It fits the change of the needed
+    correction to the change of the features over the spans in LAGS. A sample's weight falls to
+    about a third after `memory` seconds."""
+    def __init__(self, memory=MEMORY_MIN * 60, ridge=RIDGE):
+        k = len(NAMES); self.A = [[0.0] * k for _ in range(k)]; self.B = [0.0] * k; self.n = 0.0
+        self.hist = deque(maxlen=max(LAGS)); self.ridge = ridge; self.memory = memory; self.g = math.exp(-STEP / memory)
+    def rows(self, s):
+        """The changes this sample forms with earlier ones: (feature changes, change of the correction, span)."""
+        for L in LAGS:
+            if len(self.hist) >= L:
+                a = self.hist[-L]
+                if a[3] and s[3] and abs(s[0] - a[0] - L * STEP) < STEP / 2: yield [p - q for p, q in zip(s[2], a[2])], s[1] - a[1], L
+    def add(self, s):
+        """s: (time, needed correction in ppb, features, usable, ...)."""
+        k = len(self.B); g = self.g; self.n *= g
         for i in range(k):
-            B[i] += z[i] * y
-            for j in range(i, k): A[i][j] += z[i] * z[j]
-    for i in range(k):
-        A[i][i] += ridge * len(rows)
-        for j in range(i): A[i][j] = A[j][i]
-    w = solve(A, B)
-    if w is None: return None
-    w = [w[j] / sc[j] for j in range(k)]
-    res = [y - sum(w[j] * x[j] for j in range(k)) for x, y, n in rows if n == 30]
-    return w, len(rows), (math.sqrt(sum(r * r for r in res) / len(res)) if res else None)
+            self.B[i] *= g
+            for j in range(i, k): self.A[i][j] *= g
+        for z, y, _ in self.rows(s):
+            self.n += 1
+            for i in range(k):
+                self.B[i] += z[i] * y
+                for j in range(i, k): self.A[i][j] += z[i] * z[j]
+        self.hist.append(s)
+    def weights(self):
+        """None until about one memory length of data has been seen."""
+        k = len(self.B); n = self.n
+        if n < self.memory / STEP: return None
+        sc = [math.sqrt(self.A[i][i] / n) + 1e-9 for i in range(k)]
+        M = [[(self.A[i][j] if j >= i else self.A[j][i]) / (sc[i] * sc[j]) + (self.ridge * n if i == j else 0.0) for j in range(k)] for i in range(k)]
+        w = solve(M, [self.B[i] / sc[i] for i in range(k)])
+        return None if w is None else [w[i] / sc[i] for i in range(k)]
 
 
 def bounds(samples, col, step=STEP):
@@ -140,7 +149,7 @@ class Model:
     def __init__(self):
         self.cpu40, self.cpu240, self.pmic, self.fan = Lp(40), Lp(240), Lp(120), Lp(60)
         self.slow = [Lp(600) for _ in range(4)]
-        self.samples = deque(maxlen=WINDOW); self.w = None; self.rows = 0; self.resid = None
+        self.samples = deque(maxlen=WINDOW); self.w = None; self.rows = 0; self.resid = None; self.learner = Learner(); self.e2 = None
         self.out = 0.0; self.prev = None; self.guard_until = 0; self.learned_at = 0; self.block = []
         self.x = None; self.bound = {}
     def second(self, t, cpu, pmic, fan):
@@ -156,13 +165,29 @@ class Model:
             if guard or self.w is None: self.out += fixed - self.prev[2]
             else: self.out += sum(w * (a - b) for w, a, b in zip(self.w, x, self.prev[1]))
         self.prev = (t, x, fixed); self.x = x
-        if need is not None: self.samples.append((t, need, x, not guard, self.out, fixed))
-        if need is not None and t - self.learned_at >= RELEARN:
-            r = learn(list(self.samples))
-            self.learned_at = t if r else t - RELEARN + 60          # not enough data yet: try again in a minute
-            if r: self.w, self.rows, self.resid = r
-            self.rebound()
+        if need is not None:
+            s = (t, need, x, not guard, self.out, fixed); self.samples.append(s)
+            if self.w is not None:                                  # how far the weights in use were off, before this sample teaches them
+                for z, y, L in self.learner.rows(s):
+                    if L == 30:
+                        e = y - sum(w * v for w, v in zip(self.w, z)); self.e2 = e * e if self.e2 is None else self.e2 + (e * e - self.e2) / 60
+                        self.resid = math.sqrt(self.e2)
+            self.learner.add(s); self.rows = round(self.learner.n)
+            if t - self.learned_at >= RELEARN:
+                w = self.learner.weights()
+                self.learned_at = t if w else t - RELEARN + 60       # not enough data yet: try again in a minute
+                if w: self.w = w
+                self.rebound()
         return self.out
+    def set_memory(self, minutes):
+        """Changes how fast old samples fade. The kept samples are learned again with the new setting."""
+        sec = max(300, int(minutes * 60))
+        if sec == self.learner.memory: return False
+        self.learner = Learner(sec)
+        for s in self.samples: self.learner.add(s)
+        self.rows = round(self.learner.n); w = self.learner.weights()
+        if w: self.w = w
+        return True
     def rebound(self):
         s = list(self.samples)
         self.bound = {"learned": {k: round(v * SAFETY) for k, v in bounds(s, 4).items()}, "fixed": {k: round(v * SAFETY) for k, v in bounds(s, 5).items()}}
@@ -173,8 +198,12 @@ class Model:
             if now - s[0] < WINDOW * STEP and len(s[2]) == len(NAMES): self.samples.append((s[0], s[1], s[2], bool(s[3])) + tuple(s[4:6]))
         if self.samples and now - self.samples[-1][0] < 120 and isinstance(d.get("out"), (int, float)): self.out = float(d["out"])   # no jump in what the module is told
         self.rebound()
-        if d.get("w") and len(d["w"]) == len(NAMES) and self.samples and now - self.samples[-1][0] < 3600:
-            self.w, self.resid, self.rows = d["w"], d.get("resid"), d.get("rows", 0)
+        self.learner = Learner(self.learner.memory)
+        for s in self.samples: self.learner.add(s)
+        self.rows = round(self.learner.n); w = self.learner.weights()
+        if w and now - self.samples[-1][0] < 3600: self.w = w
+        elif d.get("w") and len(d["w"]) == len(NAMES) and self.samples and now - self.samples[-1][0] < 3600:
+            self.w, self.resid = d["w"], d.get("resid")
 
 
 class Need:
@@ -224,6 +253,17 @@ def main():
     state, status = (sys.argv[sys.argv.index("--dir") + 1] + "/state.json", sys.argv[sys.argv.index("--dir") + 1] + "/status.json") if "--dir" in sys.argv else (STATE, STATUS)
     fd = os.open(rd(P + "phc_dev", "/dev/ptp0"), os.O_RDONLY); clk = (~fd << 3) | 3
     fanp = hwmon("pwmfan"); model = Model(); cry = Crystal(); need = Need()
+    cfg_at = [None]
+    def memory():
+        """The setting learn_memory_min, read again when the settings file changes."""
+        try:
+            import gmconfig
+            m = os.stat(gmconfig.PATH).st_mtime_ns
+            if m != cfg_at[0]:
+                cfg_at[0] = m
+                if model.set_memory(gmconfig.load()["clock"]["learn_memory_min"]): print("memory of the model: %d min, %d rows" % (model.learner.memory // 60, model.rows), flush=True)
+        except (OSError, ValueError, KeyError, ImportError): pass
+    memory()
     try: model.load(json.load(open(state)), time.time())
     except (OSError, ValueError, KeyError, TypeError): pass
     can_write = not dry and os.path.exists(P + "ext_mppb")
@@ -244,13 +284,13 @@ def main():
             need.add(pulses, off, freq, locked); model.second(t, cpu, pmic or 0.0, fan)
             n += 1
             if n % STEP == 0:
-                m = cry.rate()
+                m = cry.rate(); memory()
                 if m is not None:
                     nd = need.take(); mnoise.append(m); out = model.sample(t, m, nd)
                     st = "off" if rd(P + "ext_comp") == "N" else "waiting for data" if not model.ready() else "GPS lost" if not locked else "load peak" if t < model.guard_until else "ready"
-                    write_atomic(status, json.dumps({"t": t, "state": st, "writing": can_write, "samples": len(model.samples), "rows": model.rows,
+                    write_atomic(status, json.dumps({"t": t, "state": st, "writing": can_write, "samples": len(model.samples), "rows": model.rows, "memory_min": model.learner.memory // 60,
                         "weights": dict(zip(NAMES, model.w)) if model.w else None, "residual_ppb": model.resid, "learned": model.learned_at, "out_ppb": round(out, 2), "m_ppb": round(m, 2), "need_ppb": nd, "bound_ns": model.bound}))
-                if t - saved > RELEARN and (not dry or "--dir" in sys.argv): saved = t; write_atomic(state, json.dumps(model.dump()))
+                if t - saved > 1800 and (not dry or "--dir" in sys.argv): saved = t; write_atomic(state, json.dumps(model.dump()))
             if can_write and model.ready():
                 with open(P + "ext_mppb", "w") as f: f.write("%d" % round(out * 1000))
         except (OSError, ValueError) as e: print("holdover:", e, flush=True); time.sleep(5)

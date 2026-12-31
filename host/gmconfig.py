@@ -6,7 +6,7 @@ I=lambda d,a,b:(int,d,a,b)
 F=lambda d,a,b:(float,d,a,b)
 C=lambda d,*o:(str,d,o,None)
 SCHEMA={
- "clock":{"gain_permille":I(600,100,900),"qerr_comp":B(True),"temp_comp":B(True),"learn_comp":B(True),"hold_max_s":I(30,5,300),"hold_max_ns":I(0,0,1000000)},
+ "clock":{"gain_permille":I(600,100,900),"qerr_comp":B(True),"temp_comp":B(True),"learn_comp":B(True),"learn_memory_min":I(45,10,720),"hold_quiet_s":I(3,3,3600),"hold_max_s":I(30,5,3600),"hold_max_ns":I(0,0,1000000)},
  "antenna":{"cable_len_m":F(10.0,0,200),"cable_ns_per_m":F(5.0,3.3,7.0),"extra_ns":F(0.0,0,1000),
             "calib_ns":I(0,-100000,100000),"min_elev":I(5,0,40),"stationary":B(True),"utc_align":B(True),"confirmed":B(False)},
  "clients":{"query":B(True)},

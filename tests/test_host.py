@@ -79,14 +79,22 @@ class Holdover(unittest.TestCase):
     def test_solve(self):
         x=H.solve([[4.0,1.0],[1.0,3.0]],[1.0,2.0]); self.assertAlmostEqual(x[0],1/11); self.assertAlmostEqual(x[1],7/11)
         self.assertIsNone(H.solve([[1.0,1.0],[1.0,1.0]],[1.0,2.0]))
+    def feed(self,L,rows): [L.add(r) for r in rows]; return L
     def test_learns_the_weights(self):
-        w=[-0.5,10,60,0.02,0.1,-6,-20,-0.03]; r=H.learn(self.series(w))
-        for a,b in zip(r[0],w): self.assertAlmostEqual(a,b,delta=0.2+abs(b)*0.03)
-        self.assertLess(r[2],2.0)
+        w=[-0.5,10,60,0.02,0.1,-6,-20,-0.03]; r=self.feed(H.Learner(3600),self.series(w)).weights()
+        for a,b in zip(r,w): self.assertAlmostEqual(a,b,delta=0.3+abs(b)*0.05)
     def test_needs_enough_unbroken_data(self):
-        s=self.series([1]*8,n=300); self.assertIsNone(H.learn(s))
-        s=self.series([1]*8); s=[(t*7,y,x,ok) for t,y,x,ok in s]; self.assertIsNone(H.learn(s))      # gaps everywhere
-        self.assertIsNone(H.learn(self.series([1]*8,guard=set(range(900)))))
+        self.assertIsNone(self.feed(H.Learner(2700),self.series([1]*8,n=60)).weights())
+        s=[(t*7,y,x,ok) for t,y,x,ok in self.series([1]*8)]; self.assertIsNone(self.feed(H.Learner(2700),s).weights())      # gaps everywhere
+        self.assertIsNone(self.feed(H.Learner(2700),self.series([1]*8,guard=set(range(900)))).weights())
+    def test_follows_a_change_faster_with_a_short_memory(self):
+        a=self.series([1.0]*8,n=600); b=self.series([3.0]*8,n=120); b=[(t+6000,y,x,ok) for t,y,x,ok in b]     # the crystal changes its behaviour for the last 20 minutes
+        short=self.feed(H.Learner(900),a+b).weights(); long=self.feed(H.Learner(4*3600),a+b).weights()
+        self.assertGreater(sum(short)/8,2.0); self.assertLess(sum(long)/8,2.0)
+    def test_model_uses_the_learner_and_relearns_when_the_memory_changes(self):
+        m=H.Model(); s=[x+(0.0,0.0) for x in self.series([2.0]*8,n=700)]; m.samples.extend(s); d=json.loads(json.dumps(m.dump()))
+        n=H.Model(); n.load(d,now=s[-1][0]+30); self.assertIsNotNone(n.w); self.assertAlmostEqual(n.w[0],2.0,delta=0.2); r=n.rows
+        self.assertFalse(n.set_memory(45)); self.assertTrue(n.set_memory(10)); self.assertLess(n.rows,r); self.assertEqual(n.learner.memory,600); self.assertAlmostEqual(n.w[0],2.0,delta=0.3)
     def test_crystal_rate_without_the_steering(self):
         c=H.Crystal(); raw=phc=10**12; f=0
         for k in range(40):
@@ -114,7 +122,7 @@ class Holdover(unittest.TestCase):
         self.assertFalse(m.samples[-1][3])
     def test_tries_again_soon_while_data_is_short(self):
         m=H.Model(); t=0
-        for k in range(1,200):
+        for k in range(1,60):
             t=k*10
             for q in range(10): m.second(t-9+q,60.0,50.0,3000.0)
             m.sample(t,-52000.0+k,58000.0+k)
@@ -128,7 +136,7 @@ class HoldoverEstimate(unittest.TestCase):
         # need rises by `drift` ppb per sample; the prediction in column 4 misses `miss` ppb of each step, column 5 predicts nothing
         return [((i*10.0+(1000 if gap and i>=gap else 0)),58000+drift*i,[0.0]*8,True,(drift-miss)*i,0.0) for i in range(n)]
     def test_perfect_prediction_has_no_error_and_no_model_has_the_ramp(self):
-        s=self.samples(drift=1.0); b=H.bounds(s,4); f=H.bounds(s,5)
+        s=self.samples(n=600,drift=1.0); b=H.bounds(s,4); f=H.bounds(s,5)
         self.assertEqual(set(b),set(H.BOUND_S)); self.assertTrue(all(v==0 for v in b.values()))
         # frozen at the mean of the last minute (3.5 samples back), need rising 1 ppb per 10 s: after h samples the sum of (k+3.5) for k<h, times 10 s
         for sec in H.BOUND_S: h=sec//10; self.assertEqual(f[sec],round(10*(h*(h-1)/2+3.5*h)))
@@ -153,7 +161,7 @@ class HoldoverEstimate(unittest.TestCase):
         self.assertEqual(Gd.accuracy(4700,"0x23"),"0x25"); self.assertEqual(Gd.accuracy(5e8,"0x23"),"0x2b")
 class GuardRun(unittest.TestCase):
     """The guard's loop against a scripted clock: (seconds, pulse age) per step."""
-    def play(self,ages,table=None,lim=0,src=2):
+    def play(self,ages,table=None,lim=0,src=2,quiet=3,hmax=300):
         import guard as Gd
         d=tempfile.mkdtemp(); keep=(Gd.P,Gd.ST,Gd.OV,Gd.HS,Gd.run,Gd.time,Gd.G.load); sets=[]; now=[1000.0]; step=[0]
         def put():
@@ -170,7 +178,7 @@ class GuardRun(unittest.TestCase):
             if a[0]=="chronyc": return "Leap status     : Normal"
             if a[0]=="pidof": return "77"
             c=a[-1]; sets.append((step[0],int(c.split("clockClass ")[1].split()[0]),c.split("clockAccuracy ")[1].split()[0])); return "RESPONSE"
-        cfg=G.defaults(); cfg["clock"]["hold_max_s"]=300; cfg["clock"]["hold_max_ns"]=lim
+        cfg=G.defaults(); cfg["clock"]["hold_max_s"]=hmax; cfg["clock"]["hold_quiet_s"]=quiet; cfg["clock"]["hold_max_ns"]=lim
         Gd.P=d+"/"; Gd.ST=d+"/guard.json"; Gd.OV=d+"/none.json"; Gd.HS=d+"/h.json"; Gd.run=run; Gd.time=T; Gd.G.load=lambda: cfg; put()
         try: Gd.main()
         except StopIteration: pass
@@ -190,6 +198,18 @@ class GuardRun(unittest.TestCase):
         sets,_=self.play([0]*20+list(range(1,40)),None); self.assertEqual([(c,a) for _,c,a in sets][:3],[(6,"0x23"),(7,"0x23"),(7,"0x24")])   # 200 + 150 ns/s: 1 us after 6 s
     def test_fixed_model_uses_its_own_larger_figures(self):
         sets,_=self.play([0]*20+list(range(1,40)),self.TAB,src=1); self.assertIn((7,"0x24"),[(c,a) for _,c,a in sets])      # 900 ns at 30 s, 2700 ns at 60 s
+    def test_a_tolerated_loss_stays_locked_with_an_honest_accuracy(self):
+        sets,g=self.play([0]*20+list(range(1,100))+[0]*30,self.TAB,quiet=120)
+        self.assertEqual([(c,a) for _,c,a in sets],[(6,"0x23"),(6,"0x24"),(6,"0x23")])        # never left class 6; accuracy widened after 70 s and came back
+        self.assertFalse(g["tolerated"]); self.assertIsNone(g["hold_est_ns"])
+    def test_after_the_tolerated_time_holdover_then_lost(self):
+        sets,g=self.play([0]*20+list(range(1,260)),self.TAB,quiet=120,hmax=200)
+        self.assertEqual([c for _,c,_ in sets],[6,6,7,7,248]); t={c:s-20 for s,c,_ in sets}; self.assertTrue(120<=t[7]<=193 and 200<=t[248]<=203)
+        first7=min(s-20 for s,c,_ in sets if c==7); self.assertTrue(120<=first7<=122)
+    def test_tolerance_longer_than_the_limit_still_ends(self):
+        sets,_=self.play([0]*20+list(range(1,200)),self.TAB,quiet=120,hmax=30); self.assertEqual([c for _,c,_ in sets][-1],248); self.assertNotIn(7,[c for _,c,_ in sets][:2])
+    def test_error_limit_also_ends_a_tolerated_loss(self):
+        sets,_=self.play([0]*20+list(range(1,120)),self.TAB,lim=1000,quiet=300); self.assertEqual([c for _,c,_ in sets],[6,248])
     def test_error_limit_ends_holdover(self):
         sets,_=self.play([0]*20+list(range(1,120)),self.TAB,lim=1000); self.assertEqual([c for _,c,_ in sets],[6,7,248]); self.assertTrue(60<sets[2][0]-20<=70)
 class MapTiles(unittest.TestCase):

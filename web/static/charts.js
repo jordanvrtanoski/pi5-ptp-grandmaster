@@ -33,16 +33,17 @@ function lineChart(el,rows,o){
  s.addEventListener("pointerleave",hide);s.addEventListener("blur",hide);
  s.addEventListener("keydown",ev=>{if(ev.key!=="ArrowLeft"&&ev.key!=="ArrowRight")return;ev.preventDefault();el.dataset.hold="1";const i=Math.max(0,Math.min(pts.length-1,cur+(ev.key==="ArrowLeft"?-1:1))),b=s.getBoundingClientRect();show(i,{clientX:b.left+x(pts[i][0])/W*b.width,clientY:b.top+30})});
  el.replaceChildren(s)}
-/* Expected error against time without GPS. o: {series:[{name,pts:[[s,ns]],dash}], limit, now:{age,est}|null, fmt, label} */
+/* Expected error against time without GPS. o: {series:[{name,color,pts:[[s,ns]],dash}], xmax, quiet, limit, now:{age,est}|null, fmt, label} */
 function holdChart(el,o){
  const ser=o.series.filter(s=>s.pts.length>2);
  if(!ser.length){const p=document.createElement("p");p.className="muted";p.textContent="No figures yet. They appear about 30 minutes after a start with GPS.";el.replaceChildren(p);return}
- const W=Math.max(280,el.clientWidth),H=230,L=58,R=118,T=20,B=26,xm=600,all=ser.flatMap(s=>s.pts.map(p=>p[1])).concat(o.now?[o.now.est]:[]);
+ const W=Math.max(280,el.clientWidth),H=230,L=58,R=118,T=20,B=26,xm=o.xmax||600,all=ser.flatMap(s=>s.pts.map(p=>p[1])).concat(o.now?[o.now.est]:[]);
  const lo=50,hi=10**Math.ceil(Math.log10(Math.max(2000,...all)*1.05)),lg=Math.log10,x=t=>L+Math.min(t,xm)/xm*(W-L-R),y=v=>T+(lg(hi)-lg(Math.max(v,lo)))/(lg(hi)-lg(lo))*(H-T-B);
  const s=sv("svg",{viewBox:`0 0 ${W} ${H}`,height:H,role:"img","aria-label":o.label,tabindex:0});
  for(let v=100;v<=hi;v*=10)s.append(sv("line",{x1:L,x2:W-R,y1:y(v),y2:y(v),stroke:"var(--grid)"}),sv("text",{x:L-8,y:y(v)+4,"text-anchor":"end"},o.fmt(v)));
- for(const[t,l]of[[0,"0"],[60,"1 min"],[120,"2 min"],[300,"5 min"],[600,"10 min"]])s.append(sv("text",{x:x(t),y:H-6,"text-anchor":t?"middle":"start"},l));
- if(o.limit&&o.limit<=xm){const a=x(o.limit);s.append(sv("line",{x1:a,x2:a,y1:T-4,y2:H-B,stroke:"var(--axis)","stroke-dasharray":"2 3"}),sv("text",{x:Math.min(a+4,W-R-150),y:12},"Holdover ends after "+o.limit+" s"))}
+ for(const[t,l]of xm>600?[[0,"0"],[600,"10 min"],[1800,"30 min"],[3600,"60 min"]]:[[0,"0"],[60,"1 min"],[120,"2 min"],[300,"5 min"],[600,"10 min"]])s.append(sv("text",{x:x(t),y:H-6,"text-anchor":t?"middle":"start"},l));
+ if(o.limit&&o.limit<=xm){const a=x(o.limit);s.append(sv("line",{x1:a,x2:a,y1:T-4,y2:H-B,stroke:"var(--axis)","stroke-dasharray":"2 3"}),sv("text",{x:Math.min(a+4,W-R-150),y:12},"Not usable after "+o.limit+" s"))}
+ if(o.quiet>3&&o.quiet<o.limit&&o.quiet<=xm){const a=x(o.quiet);s.append(sv("rect",{x:L,y:T,width:a-L,height:H-T-B,fill:"var(--mark)"}),sv("text",{x:L+4,y:T+13},a-L>150?"Tolerated: announced as locked":"Tolerated"))}
  const ly=[];for(const q of ser){const d=q.pts.map((p,i)=>`${i?"L":"M"}${x(p[0]).toFixed(1)} ${y(p[1]).toFixed(1)}`).join("");
   s.append(sv("path",{d,stroke:q.color,"stroke-width":2,"stroke-linejoin":"round","stroke-linecap":"round",fill:"none",...(q.dash?{"stroke-dasharray":q.dash}:{})}));
   ly.push([y(q.pts[q.pts.length-1][1])+4,q.name])}

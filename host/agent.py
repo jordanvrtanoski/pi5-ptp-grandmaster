@@ -93,16 +93,16 @@ def slow():
         try: r=json.load(open(RX))
         except (OSError,ValueError): r=None
         state["receiver"]=r
-        gu=jr(GS) or {}; now=(gu.get("state"),(gu.get("announced") or {}).get("cls")); old=state.get("gkey")
+        gu=jr(GS) or {}; now=(gu.get("state"),(gu.get("announced") or {}).get("cls"),bool(gu.get("tolerated"))); old=state.get("gkey")
         if gu and now!=old:
-            if old: event("clock","%s, announcing class %s%s"%({"locked":"Locked to GPS","holdover":"Holdover","lost":"Not locked"}.get(now[0],now[0]),now[1]," (by scenario)" if gu.get("override") else ""))
+            if old: event("clock","%s, announcing class %s%s"%("GPS pulse missing, tolerated: running on the drift model" if now[2] else {"locked":"Locked to GPS","holdover":"Holdover","lost":"Not locked"}.get(now[0],now[0]),now[1]," (by scenario)" if gu.get("override") else ""))
             state["gkey"]=now
         sv=dict(state["services"]); osv=state.get("svkey",{})
         for u in sv:
             if u in osv and osv[u]!=sv[u]: event("service","%s is now %s"%(u,sv[u]))
         state["svkey"]=sv; state["guard"]=gu
         hp=jr("/run/ptp-gm/holdover.json") or {}
-        state["holdover"]={"state":hp.get("state"),"bound_ns":hp.get("bound_ns") or {},"learned":hp.get("learned"),"src":num("coast_src")} if time.time()-hp.get("t",0)<120 else None
+        state["holdover"]={"state":hp.get("state"),"bound_ns":hp.get("bound_ns") or {},"learned":hp.get("learned"),"src":num("coast_src"),"weights":hp.get("weights"),"residual_ppb":hp.get("residual_ppb"),"rows":hp.get("rows"),"samples":hp.get("samples"),"memory_min":hp.get("memory_min"),"writing":hp.get("writing")} if time.time()-hp.get("t",0)<120 else None
         time.sleep(2)
 
 def apply_clock(c):
