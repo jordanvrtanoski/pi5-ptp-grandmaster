@@ -333,6 +333,10 @@ def client_state(e,now,own):
     if now-e["last"]>30: return "silent"
     r=e.get("rep")
     if not r or now-r["t"]>35: return "requesting"
+    if not r.get("port") and r.get("parent"):
+        # No port state, but it names its parent (some boundary clocks answer the port question wrongly).
+        if r["parent"]!=own: return "other"
+        return "following" if r.get("offset") is not None and abs(r["offset"])<1000 else "acquiring"
     s=MODES.get(r.get("port"),"requesting")
     if s=="following" and r.get("gm") and r["gm"]!=own: return "other"
     return s
@@ -379,8 +383,8 @@ def asker():
                             e=state["clients"][k]; st_=r["ports"].get(k.split("-")[1]) or next(iter(r["ports"].values()),None)
                             if "SLAVE" in r["ports"].values() and st_ in ("MASTER","GRAND_MASTER","PASSIVE"): st_="SLAVE"   # boundary clock: show the side that follows
                             e["last"]=now; e.setdefault("iface",r["_i"]); e["rep"]={"t":now,"port":st_,"ports":r["ports"],"offset":fl(r.get("offsetFromMaster")),"delay":fl(r.get("meanPathDelay")),
-                              "steps":int(r["stepsRemoved"]) if r.get("stepsRemoved","").isdigit() else None,"gm":(r.get("grandmasterIdentity") or "").replace(".","") or None,"gm_class":r.get("gm.ClockClass")}
-                            if st_=="SLAVE" and e["rep"]["offset"] is not None: e["hist"].append([round(now),round(e["rep"]["offset"],1)])
+                              "steps":int(r["stepsRemoved"]) if r.get("stepsRemoved","").isdigit() else None,"gm":(r.get("grandmasterIdentity") or "").replace(".","") or None,"gm_class":r.get("gm.ClockClass"),"parent":(r.get("parentPortIdentity") or "").split("-")[0].replace(".","") or None}
+                            if (st_=="SLAVE" or (not st_ and e["rep"]["parent"]==own)) and e["rep"]["offset"] is not None: e["hist"].append([round(now),round(e["rep"]["offset"],1)])
             now=time.time(); ch=[]
             with lock:
                 for e in state["clients"].values():

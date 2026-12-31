@@ -56,6 +56,13 @@ class Reports(unittest.TestCase):
         self.assertEqual([A.client_state(e,n,"me") for n in (105,133,701)],["following","silent","offline"])
         self.assertEqual(A.client_state(e,105,"another"),"other")
         self.assertEqual(A.client_state({"last":100},105,"me"),"requesting")
+    def test_state_from_the_parent_when_the_port_state_is_missing(self):
+        e=lambda **k: {"last":100,"rep":dict(t=100,port=None,**k)}
+        self.assertEqual(A.client_state(e(parent="me",offset=6.0),105,"me"),"following")
+        self.assertEqual(A.client_state(e(parent="me",offset=25000.0),105,"me"),"acquiring")
+        self.assertEqual(A.client_state(e(parent="me",offset=None),105,"me"),"acquiring")
+        self.assertEqual(A.client_state(e(parent="other",offset=6.0),105,"me"),"other")
+        self.assertEqual(A.client_state(e(parent=None,offset=6.0),105,"me"),"requesting")
     def test_address_behind_a_boundary_clock(self):
         def msg(cid,typ,hops): m=bytearray(60); m[0]=typ; m[20:28]=bytes.fromhex(cid); m[44]=hops; return bytes(m)
         sw="02:00:00:00:00:24"
