@@ -101,6 +101,8 @@ def slow():
         for u in sv:
             if u in osv and osv[u]!=sv[u]: event("service","%s is now %s"%(u,sv[u]))
         state["svkey"]=sv; state["guard"]=gu
+        hp=jr("/run/ptp-gm/holdover.json") or {}
+        state["holdover"]={"state":hp.get("state"),"bound_ns":hp.get("bound_ns") or {},"learned":hp.get("learned"),"src":num("coast_src")} if time.time()-hp.get("t",0)<120 else None
         time.sleep(2)
 
 def apply_clock(c):
@@ -479,7 +481,7 @@ def status():
     return {"now":time.time(),"sample":last,"uptime":float(open("/proc/uptime").read().split()[0]),
       "module":{"loaded":rd("mode") is not None,"pulse_age":num("pulse_age_s"),"offset":num("phc_off_ns"),"pulses":num("pulses"),"misses":num("misses"),"skipped":num("skipped"),
         "steps":num("phc_steps"),"qerr_used":num("qerr_used"),"qerr_missing":num("qerr_missing"),"qerr_comp":rd("qerr_comp")=="Y","temp_comp":rd("temp_comp")=="Y","gain":num("gain_permille")},
-      "gps":g,"ptp":state["ptp"],"ntp":state["ntp"],"services":state["services"],"receiver":state.get("receiver"),"guard":state.get("guard"),"sim":{"offset":num("sim_offset_ns"),"rate":num("sim_rate_ppb"),"gps_loss":rd("coast_test")=="Y"},
+      "gps":g,"ptp":state["ptp"],"ntp":state["ntp"],"services":state["services"],"receiver":state.get("receiver"),"guard":state.get("guard"),"holdover":state.get("holdover"),"sim":{"offset":num("sim_offset_ns"),"rate":num("sim_rate_ppb"),"gps_loss":rd("coast_test")=="Y"},
       "run":runner.active,"marks":list(runner.marks),"event_n":evn,"clients":people("clients"),"masters":people("masters"),
       "settings":cfg,"ant_delay_ns":G.ant_delay_ns(cfg)}
 def history(rng):
